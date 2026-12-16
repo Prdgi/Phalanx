@@ -17,9 +17,10 @@ extern "C" {
  *
  * Raised only when the C surface changes. A module declares the boundary
  * version it was built against, and the framework refuses versions it does not
- * support.
+ * support. While Phalanx is pre-release, the surface may still change without
+ * a raise.
  */
-#define PHALANX_BOUNDARY_VERSION 1 /* Pre-release: the surface may still change without a raise. */
+#define PHALANX_BOUNDARY_VERSION 1
 
 /**
  * @brief What a module declares about itself when it connects.
@@ -69,7 +70,7 @@ typedef struct phalanx_observer_decl {
     phalanx_stage stage;
     /** @brief The function to run. Never null. */
     phalanx_observer_fn run;
-    /** @brief Passed back unchanged to @ref run. */
+    /** @brief Passed back unchanged to the observer's function. */
     void* user_data;
 } phalanx_observer_decl;
 
@@ -90,13 +91,13 @@ typedef struct phalanx_module_surface {
     void* module;
     /**
      * @brief Registers an observer. The framework copies @p observer.
-     * @param module The surface's own @ref module.
+     * @param module The surface's own module handle.
      * @param observer The observer to register.
      */
     void (*register_observer)(void* module, const phalanx_observer_decl* observer);
     /**
      * @brief Submits a command. Never blocks.
-     * @param module The surface's own @ref module.
+     * @param module The surface's own module handle.
      * @param path The command's path, such as "/a".
      * @return Whether the command was accepted.
      */

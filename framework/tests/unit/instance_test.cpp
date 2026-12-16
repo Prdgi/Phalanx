@@ -17,7 +17,9 @@ struct counter {
         ++counted.runs;
     }
 
-    phalanx_observer_decl on(const char* path) { return {path, PHALANX_STAGE_HANDLE, &count, this}; }
+    phalanx_observer_decl on(const char* path) {
+        return {path, PHALANX_STAGE_HANDLE, &count, this};
+    }
 };
 
 phalanx::module_surface connect(phalanx::instance& instance) {

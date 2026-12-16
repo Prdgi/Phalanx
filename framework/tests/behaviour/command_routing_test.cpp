@@ -39,9 +39,7 @@ SCENARIO("an observer handles a command sent to its path") {
             THEN("submitting returns accepted") {
                 REQUIRE(result == phalanx::submit_result::accepted);
             }
-            THEN("the observer runs once") {
-                REQUIRE(module.runs == 1);
-            }
+            THEN("the observer runs once") { REQUIRE(module.runs == 1); }
         }
     }
 }
