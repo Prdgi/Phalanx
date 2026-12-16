@@ -23,4 +23,42 @@ constexpr phalanx_module_info make_module_info(const char* name, const char* ver
     return phalanx_module_info{boundary_version, name, version};
 }
 
+/// Whether the framework took a submitted command.
+enum class submit_result {
+    accepted = PHALANX_SUBMIT_ACCEPTED, ///< Queued for processing.
+    refused = PHALANX_SUBMIT_REFUSED,   ///< Not queued.
+};
+
+/**
+ * @brief What a connected module uses to reach its instance: a thin view over
+ * the C module surface.
+ *
+ * Copying it is cheap. It stays valid while the module is connected.
+ */
+class module_surface {
+  public:
+    /// @param surface The C module surface the framework handed over on connect.
+    explicit module_surface(const phalanx_module_surface& surface) noexcept : surface_{&surface} {}
+
+    /**
+     * @brief Registers an observer.
+     * @param observer The observer, declared as plain data. The framework copies it.
+     */
+    void observe(const phalanx_observer_decl& observer) const {
+        surface_->register_observer(surface_->module, &observer);
+    }
+
+    /**
+     * @brief Submits a command. Never blocks.
+     * @param path The command's path, such as "/a".
+     * @return Whether the command was accepted.
+     */
+    submit_result submit(const char* path) const {
+        return static_cast<submit_result>(surface_->submit(surface_->module, path));
+    }
+
+  private:
+    const phalanx_module_surface* surface_;
+};
+
 } // namespace phalanx
