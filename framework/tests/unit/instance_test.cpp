@@ -1,0 +1,94 @@
+#include <phalanx/instance.hpp>
+#include <phalanx/module.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <atomic>
+
+namespace {
+
+struct counter {
+    std::atomic<int> runs{0};
+    std::atomic<bool> got_command{false};
+
+    static void count(const phalanx_command_surface* command, void* self) {
+        auto& counted = *static_cast<counter*>(self);
+        counted.got_command = command != nullptr;
+        ++counted.runs;
+    }
+
+    phalanx_observer_decl on(const char* path) { return {path, PHALANX_STAGE_HANDLE, &count, this}; }
+};
+
+phalanx::module_surface connect(phalanx::instance& instance) {
+    const auto connection = instance.connect(phalanx::make_module_info("example", "1.0.0"));
+    REQUIRE(connection.result == phalanx::connect_result::accepted);
+    REQUIRE(connection.surface != nullptr);
+    return phalanx::module_surface{*connection.surface};
+}
+
+} // namespace
+
+TEST_CASE("connect refuses a module that fails the connect checks", "[instance]") {
+    phalanx::instance instance;
+    const phalanx_module_info info{PHALANX_BOUNDARY_VERSION + 1, "example", "1.0.0"};
+
+    const auto connection = instance.connect(info);
+
+    REQUIRE(connection.result == phalanx::connect_result::unsupported_boundary);
+    REQUIRE(connection.surface == nullptr);
+}
+
+TEST_CASE("a submitted command runs the observer on its path once", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/a"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.runs == 1);
+    REQUIRE(observed.got_command);
+}
+
+TEST_CASE("an observer on another path does not run", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/b"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
+TEST_CASE("stop finishes every command already accepted", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/a"));
+
+    for (int i = 0; i < 100; ++i) {
+        REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    }
+    instance.stop();
+
+    REQUIRE(observed.runs == 100);
+}
+
+TEST_CASE("a stopped instance refuses commands", "[instance]") {
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    instance.stop();
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::refused);
+}
+
+TEST_CASE("stopping twice does nothing more", "[instance]") {
+    phalanx::instance instance;
+    instance.stop();
+
+    REQUIRE_NOTHROW(instance.stop());
+}

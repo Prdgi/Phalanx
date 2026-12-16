@@ -1,5 +1,8 @@
 @PACKAGE_INIT@
 
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+
 include("${CMAKE_CURRENT_LIST_DIR}/phalanxTargets.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/PhalanxWarnings.cmake")
 include("${CMAKE_CURRENT_LIST_DIR}/PhalanxTesting.cmake")

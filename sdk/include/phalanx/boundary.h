@@ -19,7 +19,7 @@ extern "C" {
  * version it was built against, and the framework refuses versions it does not
  * support.
  */
-#define PHALANX_BOUNDARY_VERSION 1
+#define PHALANX_BOUNDARY_VERSION 1 /* Pre-release: the surface may still change without a raise. */
 
 /**
  * @brief What a module declares about itself when it connects.
@@ -32,6 +32,76 @@ typedef struct phalanx_module_info {
     /** @brief The module's own version, such as "1.2.0". Never null. */
     const char* version;
 } phalanx_module_info;
+
+/**
+ * @brief The stages of command processing, in the order they run.
+ */
+typedef enum phalanx_stage {
+    PHALANX_STAGE_GATE,     /**< @brief Permission checks. */
+    PHALANX_STAGE_PREPARE,  /**< @brief Transforming the command. */
+    PHALANX_STAGE_HANDLE,   /**< @brief The main work. */
+    PHALANX_STAGE_CONCLUDE, /**< @brief Logging and audit. */
+} phalanx_stage;
+
+/**
+ * @brief The command surface an observer works through while it runs.
+ *
+ * Opaque, so that it can gain entries without changing the observer
+ * signature. Valid only during the observer's call.
+ */
+typedef struct phalanx_command_surface phalanx_command_surface;
+
+/**
+ * @brief An observer's function, run when a command reaches its path.
+ *
+ * @param command The command surface for the command being processed.
+ * @param user_data The value the module declared with the observer.
+ */
+typedef void (*phalanx_observer_fn)(const phalanx_command_surface* command, void* user_data);
+
+/**
+ * @brief An observer, declared as plain data.
+ */
+typedef struct phalanx_observer_decl {
+    /** @brief The path the observer applies to, such as "/a". Never null. */
+    const char* path;
+    /** @brief The stage the observer runs in. */
+    phalanx_stage stage;
+    /** @brief The function to run. Never null. */
+    phalanx_observer_fn run;
+    /** @brief Passed back unchanged to @ref run. */
+    void* user_data;
+} phalanx_observer_decl;
+
+/**
+ * @brief Whether the framework took a submitted command.
+ */
+typedef enum phalanx_submit_result {
+    PHALANX_SUBMIT_ACCEPTED, /**< @brief Queued for processing. */
+    PHALANX_SUBMIT_REFUSED,  /**< @brief Not queued, for example because the instance stopped. */
+} phalanx_submit_result;
+
+/**
+ * @brief The module surface: what a connected module uses to reach its
+ * instance. Each connection gets its own.
+ */
+typedef struct phalanx_module_surface {
+    /** @brief Identifies the connected module to the framework. Opaque. */
+    void* module;
+    /**
+     * @brief Registers an observer. The framework copies @p observer.
+     * @param module The surface's own @ref module.
+     * @param observer The observer to register.
+     */
+    void (*register_observer)(void* module, const phalanx_observer_decl* observer);
+    /**
+     * @brief Submits a command. Never blocks.
+     * @param module The surface's own @ref module.
+     * @param path The command's path, such as "/a".
+     * @return Whether the command was accepted.
+     */
+    phalanx_submit_result (*submit)(void* module, const char* path);
+} phalanx_module_surface;
 
 #ifdef __cplusplus
 }
