@@ -1,0 +1,76 @@
+# Contributing to Phalanx
+
+Every change is checked against these rules. The pull request template carries them as a checklist. Where these rules say nothing, the [C++ Core Guidelines](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines) decide.
+
+## Test-driven development
+
+- Write the behaviour test first and watch it fail before writing the code that makes it pass.
+- Work in vertical slices: one test, then just enough code to pass it, then the next test.
+- Test through public interfaces. A test that breaks on a refactor that changes no behaviour is testing the implementation.
+- Behaviour tests (`tests/behaviour/`, `SCENARIO`) describe what a module or the framework does, in glossary terms. Unit tests (`tests/unit/`, `TEST_CASE`) pin down each public function.
+- The pull request lists the tests written first.
+
+## Unit coverage
+
+Unit tests alone must reach **100% of lines and functions** of the SDK, framework, test support (`testing/`) and every module. Behaviour tests do not count toward this. Branch coverage is reported, and reviewers look at it, but it is not gated. Test code, generated code and the host's `main` (`apps/`) are not measured.
+
+The `unit coverage` CI job enforces this. To run it yourself you need GCC and gcovr on Linux or WSL:
+
+```sh
+cmake --preset coverage
+cmake --build --preset coverage
+ctest --preset coverage
+gcovr --config gcovr.cfg
+```
+
+### Excluding code from coverage
+
+Exclude code only when no unit test can reach it, for example a branch that needs real hardware. Mark it in the code with a gcovr marker **followed by a colon and the reason**:
+
+```cpp
+handle_device_loss(); // GCOVR_EXCL_LINE: needs a device that disconnects mid-command
+
+// GCOVR_EXCL_START: Windows-only fallback, never built on CI
+...
+// GCOVR_EXCL_STOP
+```
+
+A `_STOP` marker needs no reason, because its `_START` gives one. `scripts/check_coverage_exclusions.py` fails CI on any other marker without a reason. Do not exclude code through gcovr command-line options.
+
+## Functions
+
+- Each function does one job.
+- Aim for 25 lines or fewer.
+- Nest at most 3 levels deep.
+
+## Naming
+
+- `snake_case` for types, functions, variables and files.
+- Private data members end in `_`, as in `connected_`.
+- Macros start with `PHALANX_`.
+- The C surface (`boundary.h`) uses the `phalanx_` prefix.
+- Name each file after its main content, as in `fake_framework.hpp` holding `fake_framework`.
+- Use only the terms in [CONTEXT.md](CONTEXT.md). Never use the synonyms it lists under _Avoid_.
+
+## Comments
+
+- Explain why, not what. The code already says what.
+- No commented-out code. Delete it; git keeps it.
+- No `TODO` without a link to an issue, as in `// TODO(https://github.com/Prdgi/Phalanx_test_claude_2/issues/12): ...`.
+- Document every public declaration with Doxygen (`///` or `/** */`). The `docs` CI job builds them.
+
+## C++ rules
+
+- No raw `new` or `delete`. Use RAII: every resource has one owner, and that owner frees it.
+- `const` by default. Make something mutable only when it needs to change.
+- Mark a function `noexcept` when it cannot throw.
+- No global mutable state.
+- Throw exceptions only where the design calls for them, such as an observer reporting failure.
+- Only plain types cross the C surface: no C++ classes, references, exceptions or templates.
+- The C++ Core Guidelines decide anything these rules leave open.
+
+## Before opening a pull request
+
+- No compiler warnings: MSVC locally, GCC in CI (`PHALANX_WARNINGS_AS_ERRORS=ON`).
+- `clang-format` passes: CI runs `clang-format --dry-run --Werror` on every C and C++ file.
+- Every CI job passes, including `unit coverage` and `docs`.

@@ -35,6 +35,23 @@ jobs:
       - run: cmake --build --preset ${{ matrix.preset }}
       - run: ctest --preset ${{ matrix.preset }}
 
+  coverage:
+    name: unit coverage
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - run: pipx install gcovr==8.9
+      - name: Coverage exclusion markers give a reason
+        run: |
+          python3 -m unittest discover -s scripts/tests
+          git ls-files '*.c' '*.h' '*.cpp' '*.hpp' | xargs python3 scripts/check_coverage_exclusions.py
+      - run: cmake --preset coverage -DPHALANX_WARNINGS_AS_ERRORS=ON
+      - run: cmake --build --preset coverage
+      # The test preset runs unit tests only: behaviour tests do not count.
+      - run: ctest --preset coverage
+      - run: gcovr --config gcovr.cfg
+
   sanitizers:
     name: ${{ matrix.preset }}
     runs-on: ubuntu-24.04
