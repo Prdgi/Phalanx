@@ -23,9 +23,8 @@ jobs:
       matrix:
         include:
           - { os: ubuntu-24.04, preset: gcc }
-          # Switched off to save Actions minutes. Uncomment to enable.
-          # - { os: ubuntu-24.04, preset: clang }
-          # - { os: windows-2022, preset: msvc }
+          - { os: ubuntu-24.04, preset: clang }
+          - { os: windows-2022, preset: msvc }
     steps:
       - uses: actions/checkout@v4
       - name: Install Ninja
