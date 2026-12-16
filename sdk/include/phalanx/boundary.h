@@ -53,7 +53,11 @@ typedef enum phalanx_stage {
 typedef struct phalanx_command_surface phalanx_command_surface;
 
 /**
- * @brief An observer's function, run when a command reaches its path.
+ * @brief An observer's function, run when a command is sent to its path or
+ * to any path below it.
+ *
+ * It runs on the instance's worker thread, not on the thread that submitted
+ * the command.
  *
  * @param command The command surface for the command being processed.
  * @param user_data The value the module declared with the observer.
@@ -64,13 +68,22 @@ typedef void (*phalanx_observer_fn)(const phalanx_command_surface* command, void
  * @brief An observer, declared as plain data.
  */
 typedef struct phalanx_observer_decl {
-    /** @brief The path the observer applies to, such as "/a". Never null. */
+    /**
+     * @brief The path the observer applies to, such as "/chat". Never null.
+     *
+     * The observer also applies to every path below it, so "/chat" covers
+     * "/chat/say" but not "/chatroom", and "/" covers every path. Paths are
+     * compared byte for byte: case matters and ".." has no special meaning.
+     */
     const char* path;
     /** @brief The stage the observer runs in. */
     phalanx_stage stage;
     /** @brief The function to run. Never null. */
     phalanx_observer_fn run;
-    /** @brief Passed back unchanged to the observer's function. */
+    /**
+     * @brief Passed back unchanged to the observer's function. What it points
+     * to must outlive the instance.
+     */
     void* user_data;
 } phalanx_observer_decl;
 

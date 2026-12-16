@@ -41,7 +41,7 @@ class module_surface {
     explicit module_surface(const phalanx_module_surface& surface) noexcept : surface_{&surface} {}
 
     /**
-     * @brief Registers an observer.
+     * @brief Registers an observer for its path and every path below it.
      * @param observer The observer, declared as plain data. The framework copies it.
      */
     void observe(const phalanx_observer_decl& observer) const {
