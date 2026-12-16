@@ -1,0 +1,83 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build-test:
+    name: ${{ matrix.preset }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-24.04, preset: gcc }
+          # Switched off to save Actions minutes. Uncomment to enable.
+          # - { os: ubuntu-24.04, preset: clang }
+          # - { os: windows-2022, preset: msvc }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install Ninja
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ninja-build
+      - run: cmake --preset ${{ matrix.preset }} -DPHALANX_WARNINGS_AS_ERRORS=ON
+      - run: cmake --build --preset ${{ matrix.preset }}
+      - run: ctest --preset ${{ matrix.preset }}
+
+  sanitizers:
+    name: ${{ matrix.preset }}
+    runs-on: ubuntu-24.04
+    strategy:
+      fail-fast: false
+      matrix:
+        preset: [asan-ubsan, tsan]
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      # ThreadSanitizer fails on the runner's default address-space randomisation.
+      - run: sudo sysctl vm.mmap_rnd_bits=28
+      - run: cmake --preset ${{ matrix.preset }}
+      - run: cmake --build --preset ${{ matrix.preset }}
+      - run: ctest --preset ${{ matrix.preset }}
+
+  standalone-module:
+    name: module-manager on its own
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build
+      # Uses this checkout instead of downloading the framework from main.
+      - run: >
+          cmake -S modules/module-manager -B build/module-manager -G Ninja
+          -DFETCHCONTENT_SOURCE_DIR_PHALANX=${{ github.workspace }}
+          -DPHALANX_WARNINGS_AS_ERRORS=ON
+      - run: cmake --build build/module-manager
+      - run: ctest --test-dir build/module-manager --output-on-failure
+
+  format:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check formatting
+        run: >
+          git ls-files '*.c' '*.h' '*.cpp' '*.hpp'
+          | xargs clang-format --dry-run --Werror
+
+  docs:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y ninja-build doxygen graphviz
+      - run: cmake --preset docs
+      - run: cmake --build --preset docs
