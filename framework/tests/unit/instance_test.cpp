@@ -2,6 +2,7 @@
 #include <phalanx/module.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <atomic>
 
@@ -93,4 +94,78 @@ TEST_CASE("stopping twice does nothing more", "[instance]") {
     instance.stop();
 
     REQUIRE_NOTHROW(instance.stop());
+}
+
+TEST_CASE("an observer on the root path runs for every command", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/"));
+
+    REQUIRE(surface.submit("/") == phalanx::submit_result::accepted);
+    REQUIRE(surface.submit("/chat") == phalanx::submit_result::accepted);
+    REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.runs == 3);
+}
+
+TEST_CASE("an observer runs for a command sent below its path", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/chat"));
+
+    REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.runs == 1);
+}
+
+TEST_CASE("an observer does not run for a command sent above its path", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/chat/say"));
+
+    REQUIRE(surface.submit("/chat") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
+TEST_CASE("an observer does not run for a path that only starts with the same text", "[instance]") {
+    struct paths {
+        const char* observed;
+        const char* submitted;
+    };
+    const auto [observed_path, submitted] = GENERATE(values<paths>({
+        {"/chat", "/chatroom"},
+        {"/chat", "/chat-x"},
+        {"/chat/say", "/chat/sayonara"},
+    }));
+    phalanx::instance instance;
+    counter observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on(observed_path));
+
+    REQUIRE(surface.submit(submitted) == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
+TEST_CASE("observers on a path and a path below it each run once", "[instance]") {
+    phalanx::instance instance;
+    counter parent;
+    counter child;
+    const auto surface = connect(instance);
+    surface.observe(parent.on("/chat"));
+    surface.observe(child.on("/chat/say"));
+
+    REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(parent.runs == 1);
+    REQUIRE(child.runs == 1);
 }

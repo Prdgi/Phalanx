@@ -4,6 +4,7 @@
 #include <deque>
 #include <mutex>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <vector>
 
@@ -15,11 +16,28 @@ namespace phalanx {
 
 namespace {
 
-struct observer {
-    std::string path;
+// What the worker needs to run an observer, without its path, so a command
+// that reaches many observers copies no strings under the lock.
+struct observer_call {
     phalanx_observer_fn run;
     void* user_data;
 };
+
+struct observer {
+    std::string path;
+    observer_call call;
+};
+
+// An observer applies to its path and every path below it. Checking for '/'
+// after the observer's path keeps /chat from covering /chatroom; the root path
+// already ends in '/', so it needs its own case to cover everything.
+bool covers(std::string_view observed, std::string_view path) noexcept {
+    if (observed == "/") {
+        return true;
+    }
+    return path.starts_with(observed) &&
+           (path.size() == observed.size() || path[observed.size()] == '/');
+}
 
 } // namespace
 
@@ -43,7 +61,7 @@ class instance::state {
 
     phalanx_submit_result enqueue(const char* path);
     bool next(std::string& path);
-    std::vector<observer> matching(const std::string& path);
+    std::vector<observer_call> matching(const std::string& path);
     void work();
 
     std::mutex mutex_;
@@ -81,7 +99,7 @@ void instance::state::stop() {
 void instance::state::register_observer(void* module, const phalanx_observer_decl* declared) {
     auto& owner = *static_cast<module_record*>(module)->owner;
     const std::scoped_lock lock{owner.mutex_};
-    owner.observers_.push_back({declared->path, declared->run, declared->user_data});
+    owner.observers_.push_back({declared->path, {declared->run, declared->user_data}});
 }
 
 phalanx_submit_result instance::state::submit(void* module, const char* path) {
@@ -114,12 +132,12 @@ bool instance::state::next(std::string& path) {
 }
 
 // Copied out under the lock, so observers run without holding it.
-std::vector<observer> instance::state::matching(const std::string& path) {
+std::vector<observer_call> instance::state::matching(const std::string& path) {
     const std::scoped_lock lock{mutex_};
-    std::vector<observer> found;
+    std::vector<observer_call> found;
     for (const auto& candidate : observers_) {
-        if (candidate.path == path) {
-            found.push_back(candidate);
+        if (covers(candidate.path, path)) {
+            found.push_back(candidate.call);
         }
     }
     return found;
