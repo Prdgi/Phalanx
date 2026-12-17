@@ -68,20 +68,27 @@ bool runs_before(const ordering& first, const ordering& second) noexcept {
            (second.after != no_name && second.after == first.name);
 }
 
-// The earliest-registered observer whose predecessors have all run, or
-// `waiting.size()` if there is none.
-std::size_t earliest_ready(const std::vector<std::size_t>& waiting, const std::vector<bool>& done) {
+// The next observer to run: the earliest registered whose predecessors have
+// all run or, when declarations conflict, the earliest registered left, so no
+// observer is ever dropped. `waiting.size()` once every observer has run.
+std::size_t next_to_run(const std::vector<std::size_t>& waiting, const std::vector<bool>& done) {
+    auto earliest_left = waiting.size();
     for (std::size_t index = 0; index < waiting.size(); ++index) {
-        if (!done[index] && waiting[index] == 0) {
+        if (done[index]) {
+            continue;
+        }
+        if (waiting[index] == 0) {
             return index;
         }
+        earliest_left = std::min(earliest_left, index);
     }
-    return waiting.size();
+    return earliest_left;
 }
 
 // Appends observers that path depth leaves tied, in the order their
 // declarations give. Among observers free to run next, the earliest registered
-// runs first.
+// runs first. When declarations conflict, the earliest registered observer in
+// the conflict runs first, and the other declarations still hold.
 void append_in_declared_order(std::span<const covering> tied, std::vector<observer_call>& calls) {
     std::vector<std::size_t> waiting(tied.size(), 0);
     for (std::size_t first = 0; first < tied.size(); ++first) {
@@ -92,12 +99,12 @@ void append_in_declared_order(std::span<const covering> tied, std::vector<observ
         }
     }
     std::vector<bool> done(tied.size(), false);
-    for (auto next = earliest_ready(waiting, done); next < tied.size();
-         next = earliest_ready(waiting, done)) {
+    for (auto next = next_to_run(waiting, done); next < tied.size();
+         next = next_to_run(waiting, done)) {
         done[next] = true;
         calls.push_back(tied[next].call);
         for (std::size_t later = 0; later < tied.size(); ++later) {
-            if (later != next && runs_before(tied[next].order, tied[later].order)) {
+            if (!done[later] && runs_before(tied[next].order, tied[later].order)) {
                 --waiting[later];
             }
         }

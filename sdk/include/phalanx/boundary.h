@@ -80,8 +80,10 @@ typedef struct phalanx_observer_decl {
      * a Gate observer on "/chat/say" runs before a Handle observer on "/chat".
      * Observers on the same path in the same stage run in the order their
      * #run_before and #run_after declarations give; among those free to run next, the earliest
-     * registered runs first. A declaration never reorders observers on
-     * different paths or in different stages.
+     * registered runs first. When declarations conflict, the earliest
+     * registered observer in the conflict runs first and the others still
+     * hold; no observer is dropped or run twice. A declaration never reorders
+     * observers on different paths or in different stages.
      */
     const char* path;
     /**

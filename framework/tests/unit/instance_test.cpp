@@ -322,3 +322,20 @@ TEST_CASE("an observer declared to run after another on its path runs later", "[
 
     REQUIRE(recording.order == std::vector<std::string>{"B", "C", "A"});
 }
+
+TEST_CASE("conflicting declarations never drop or repeat an observer", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B", "A"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "C", nullptr, "A"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "D"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    // D is free, so it runs first. A and B conflict, so A, registered first,
+    // runs next. C still runs after A, as it declared.
+    REQUIRE(recording.order == std::vector<std::string>{"D", "A", "B", "C"});
+}
