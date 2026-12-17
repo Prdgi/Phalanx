@@ -23,12 +23,13 @@ struct counter {
     }
 
     phalanx_observer_decl on(const char* path) {
-        return {path, PHALANX_STAGE_HANDLE, &count, this};
+        return {path, PHALANX_STAGE_HANDLE, &count, this, nullptr, nullptr};
     }
 };
 
-// Records a label for each observer as it runs. Entries live in a deque so the
-// address handed over as user data never moves.
+// Records a label for each observer as it runs; each observer is named by its
+// label. Entries live in a deque so the address handed over as user data never
+// moves.
 struct recorder {
     struct observed {
         recorder* owner;
@@ -44,9 +45,10 @@ struct recorder {
         ran.owner->order.push_back(ran.label);
     }
 
-    phalanx_observer_decl on(const char* path, phalanx_stage stage, const char* label) {
+    phalanx_observer_decl on(const char* path, phalanx_stage stage, const char* label,
+                             const char* run_before = nullptr) {
         auto& entry = observers.emplace_back(observed{this, path, label});
-        return {entry.path.c_str(), stage, &record, &entry};
+        return {entry.path.c_str(), stage, &record, &entry, entry.label.c_str(), run_before};
     }
 
     // A Handle observer, labelled with its path.
@@ -289,4 +291,19 @@ TEST_CASE("stages with no matching observer are passed over", "[instance]") {
     instance.stop();
 
     REQUIRE(recording.order == std::vector<std::string>{"Prepare /a", "Conclude /a"});
+}
+
+TEST_CASE("an observer declared to run before another on its path runs first", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "C"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    // C is free to run first and was registered before A, so it still leads.
+    REQUIRE(recording.order == std::vector<std::string>{"C", "A", "B"});
 }

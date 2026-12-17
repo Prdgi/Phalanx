@@ -20,13 +20,14 @@ struct counting_module {
     }
 
     void start(phalanx::module_surface surface, const char* path) {
-        surface.observe({path, PHALANX_STAGE_HANDLE, &count, this});
+        surface.observe({path, PHALANX_STAGE_HANDLE, &count, this, nullptr, nullptr});
     }
 };
 
 // A module that records a label for each of its observers as it runs, so a
-// test can see the order they ran in. Each observer gets its own entry, kept in
-// a deque so the address handed over as user data never moves.
+// test can see the order they ran in. Each observer is named by its label. Each
+// observer gets its own entry, kept in a deque so the address handed over as
+// user data never moves.
 struct recording_module {
     struct observed {
         recording_module* owner;
@@ -43,9 +44,10 @@ struct recording_module {
     }
 
     void observe(phalanx::module_surface surface, const char* path, phalanx_stage stage,
-                 const char* label) {
+                 const char* label, const char* run_before = nullptr) {
         auto& entry = observers.emplace_back(observed{this, path, label});
-        surface.observe({entry.path.c_str(), stage, &record, &entry});
+        surface.observe(
+            {entry.path.c_str(), stage, &record, &entry, entry.label.c_str(), run_before});
     }
 
     // A Handle observer, labelled with its path.
@@ -191,6 +193,23 @@ SCENARIO("stage order outranks path depth") {
             THEN("the Gate observer on /chat/say runs before the Handle observer on /chat") {
                 REQUIRE(module.order == std::vector<std::string>{"Gate /chat/say", "Handle /chat"});
             }
+        }
+    }
+}
+
+SCENARIO("an observer declared to run before another runs first") {
+    GIVEN("Handle observers B and A on /a, registered B first, A declared to run before B") {
+        recording_module module; // Before the instance, so it outlives the worker.
+        phalanx::instance instance;
+        const auto surface = connect(instance);
+        module.observe(surface, "/a", PHALANX_STAGE_HANDLE, "B");
+        module.observe(surface, "/a", PHALANX_STAGE_HANDLE, "A", "B");
+
+        WHEN("a command for /a is submitted") {
+            REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+            instance.stop();
+
+            THEN("A runs before B") { REQUIRE(module.order == std::vector<std::string>{"A", "B"}); }
         }
     }
 }

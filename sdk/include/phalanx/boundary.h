@@ -78,6 +78,10 @@ typedef struct phalanx_observer_decl {
      * Within a stage, observers on shorter paths run first, so an observer on
      * "/chat" runs before one on "/chat/say". Stage order outranks path depth:
      * a Gate observer on "/chat/say" runs before a Handle observer on "/chat".
+     * Observers on the same path in the same stage run in the order their
+     * #run_before declarations give; among those free to run next, the earliest
+     * registered runs first. A declaration never reorders observers on
+     * different paths or in different stages.
      */
     const char* path;
     /**
@@ -92,6 +96,26 @@ typedef struct phalanx_observer_decl {
      * to must outlive the instance.
      */
     void* user_data;
+    /**
+     * @brief The observer's name, such as "check", or null or "" for none.
+     *
+     * Unique within the module that registers it; a module's other observers
+     * use it to run before or after this one. A name never contains ':',
+     * which is reserved for naming another module's observers. The framework
+     * copies the string, so it need only stay valid during registration.
+     */
+    const char* observer_name;
+    /**
+     * @brief The name of an observer, in the same module, that this observer
+     * runs before, or null or "" for none.
+     *
+     * It applies to every observer of the module with that name on the same
+     * path in the same stage, never to this observer itself. Naming no such
+     * observer has no effect. A name with ':' names no observer: it is
+     * reserved for naming another module's observers. The framework copies
+     * the string, so it need only stay valid during registration.
+     */
+    const char* run_before;
 } phalanx_observer_decl;
 
 /**
