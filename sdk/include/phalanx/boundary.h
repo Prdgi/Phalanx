@@ -76,10 +76,14 @@ typedef struct phalanx_observer_decl {
      * compared byte for byte: case matters and ".." has no special meaning.
      *
      * Within a stage, observers on shorter paths run first, so an observer on
-     * "/chat" runs before one on "/chat/say".
+     * "/chat" runs before one on "/chat/say". Stage order outranks path depth:
+     * a Gate observer on "/chat/say" runs before a Handle observer on "/chat".
      */
     const char* path;
-    /** @brief The stage the observer runs in. */
+    /**
+     * @brief The stage the observer runs in. Observers run stage by stage, in
+     * the order of #phalanx_stage.
+     */
     phalanx_stage stage;
     /** @brief The function to run. Never null. */
     phalanx_observer_fn run;

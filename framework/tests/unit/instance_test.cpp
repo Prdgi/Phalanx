@@ -27,12 +27,13 @@ struct counter {
     }
 };
 
-// Records the path of each observer as it runs. Entries live in a deque so the
+// Records a label for each observer as it runs. Entries live in a deque so the
 // address handed over as user data never moves.
 struct recorder {
     struct observed {
         recorder* owner;
         std::string path;
+        std::string label;
     };
 
     std::deque<observed> observers;
@@ -40,13 +41,21 @@ struct recorder {
 
     static void record(const phalanx_command_surface* /*command*/, void* entry) {
         const auto& ran = *static_cast<observed*>(entry);
-        ran.owner->order.push_back(ran.path);
+        ran.owner->order.push_back(ran.label);
     }
 
-    phalanx_observer_decl on(const char* path) {
-        auto& entry = observers.emplace_back(observed{this, path});
-        return {entry.path.c_str(), PHALANX_STAGE_HANDLE, &record, &entry};
+    phalanx_observer_decl on(const char* path, phalanx_stage stage, const char* label) {
+        auto& entry = observers.emplace_back(observed{this, path, label});
+        return {entry.path.c_str(), stage, &record, &entry};
     }
+
+    // A Handle observer, labelled with its path.
+    phalanx_observer_decl on(const char* path) { return on(path, PHALANX_STAGE_HANDLE, path); }
+};
+
+struct staged {
+    phalanx_stage stage;
+    const char* label;
 };
 
 phalanx::module_surface connect(phalanx::instance& instance) {
@@ -213,4 +222,71 @@ TEST_CASE("observers on shorter paths run first, whatever order they registered 
     instance.stop();
 
     REQUIRE(recording.order == std::vector<std::string>{"/", "/chat", "/chat/say"});
+}
+
+TEST_CASE("observers run in stage order, whatever order they registered in", "[instance]") {
+    constexpr staged gate{PHALANX_STAGE_GATE, "Gate"};
+    constexpr staged prepare{PHALANX_STAGE_PREPARE, "Prepare"};
+    constexpr staged handle{PHALANX_STAGE_HANDLE, "Handle"};
+    constexpr staged conclude{PHALANX_STAGE_CONCLUDE, "Conclude"};
+    using stages = std::array<staged, 4>;
+    const auto registered = GENERATE_COPY(
+        stages{conclude, handle, prepare, gate}, stages{handle, conclude, gate, prepare},
+        stages{prepare, gate, conclude, handle}, stages{gate, conclude, prepare, handle});
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    for (const auto& [stage, label] : registered) {
+        surface.observe(recording.on("/a", stage, label));
+    }
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"Gate", "Prepare", "Handle", "Conclude"});
+}
+
+TEST_CASE("an earlier stage runs first even on a deeper path", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/chat", PHALANX_STAGE_HANDLE, "Handle /chat"));
+    surface.observe(recording.on("/", PHALANX_STAGE_HANDLE, "Handle /"));
+    surface.observe(recording.on("/chat/say", PHALANX_STAGE_GATE, "Gate /chat/say"));
+
+    REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order ==
+            std::vector<std::string>{"Gate /chat/say", "Handle /", "Handle /chat"});
+}
+
+TEST_CASE("within each stage, shorter paths still run first", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/chat/say", PHALANX_STAGE_CONCLUDE, "Conclude /chat/say"));
+    surface.observe(recording.on("/chat/say", PHALANX_STAGE_GATE, "Gate /chat/say"));
+    surface.observe(recording.on("/", PHALANX_STAGE_CONCLUDE, "Conclude /"));
+    surface.observe(recording.on("/chat", PHALANX_STAGE_GATE, "Gate /chat"));
+
+    REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"Gate /chat", "Gate /chat/say",
+                                                        "Conclude /", "Conclude /chat/say"});
+}
+
+TEST_CASE("stages with no matching observer are passed over", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_CONCLUDE, "Conclude /a"));
+    surface.observe(recording.on("/other", PHALANX_STAGE_GATE, "Gate /other"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_PREPARE, "Prepare /a"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"Prepare /a", "Conclude /a"});
 }
