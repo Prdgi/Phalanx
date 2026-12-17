@@ -1,6 +1,6 @@
 # Contributing to Phalanx
 
-Every change is checked against these rules. The pull request template carries them as a checklist. Where these rules say nothing, the [C++ Core Guidelines](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines) decide.
+Every change is checked against these rules. The [definition of done](#definition-of-done) at the end is the one checklist for every change; issues and pull requests link to it instead of copying it. Where these rules say nothing, the [C++ Core Guidelines](https://isocpp.github.io/CppCoreGuidelines/CppCoreGuidelines) decide.
 
 ## Test-driven development
 
@@ -74,3 +74,18 @@ A `_STOP` marker needs no reason, because its `_START` gives one. `scripts/check
 - No compiler warnings: MSVC locally, GCC in CI (`PHALANX_WARNINGS_AS_ERRORS=ON`).
 - `clang-format` passes: CI runs `clang-format --dry-run --Werror` on every C and C++ file.
 - Every CI job passes, including `unit coverage` and `docs`.
+
+## Definition of done
+
+A change is done when every item below holds. This is the only copy: change it here, and every issue and pull request that links to it follows. Tools that copy it into a pull request take the text between the `dod` markers.
+
+<!-- dod:start -->
+- [ ] Behaviour test written first, seen failing, now passing
+- [ ] Unit tests alone give 100% line and function coverage; branches reviewed
+- [ ] Every coverage exclusion carries an in-code reason
+- [ ] No compiler warnings (MSVC locally, GCC in CI); format check passes
+- [ ] New public declarations documented (docs job passes)
+- [ ] Names use glossary terms, never the "Avoid" synonyms
+- [ ] Follows this guide: function size, naming, comments, C++ rules
+- [ ] Pull request lists the tests written first
+<!-- dod:end -->
