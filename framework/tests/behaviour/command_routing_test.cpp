@@ -24,13 +24,14 @@ struct counting_module {
     }
 };
 
-// A module that records the path of each of its Handle observers as it runs,
-// so a test can see the order they ran in. Each observer gets its own entry,
-// kept in a deque so the address handed over as user data never moves.
+// A module that records a label for each of its observers as it runs, so a
+// test can see the order they ran in. Each observer gets its own entry, kept in
+// a deque so the address handed over as user data never moves.
 struct recording_module {
     struct observed {
         recording_module* owner;
         std::string path;
+        std::string label;
     };
 
     std::deque<observed> observers;
@@ -38,12 +39,18 @@ struct recording_module {
 
     static void record(const phalanx_command_surface* /*command*/, void* entry) {
         const auto& ran = *static_cast<observed*>(entry);
-        ran.owner->order.push_back(ran.path);
+        ran.owner->order.push_back(ran.label);
     }
 
+    void observe(phalanx::module_surface surface, const char* path, phalanx_stage stage,
+                 const char* label) {
+        auto& entry = observers.emplace_back(observed{this, path, label});
+        surface.observe({entry.path.c_str(), stage, &record, &entry});
+    }
+
+    // A Handle observer, labelled with its path.
     void observe(phalanx::module_surface surface, const char* path) {
-        auto& entry = observers.emplace_back(observed{this, path});
-        surface.observe({entry.path.c_str(), PHALANX_STAGE_HANDLE, &record, &entry});
+        observe(surface, path, PHALANX_STAGE_HANDLE, path);
     }
 };
 
@@ -142,6 +149,47 @@ SCENARIO("ancestors run before descendants within a stage") {
 
             THEN("the /chat observer runs before the /chat/say observer") {
                 REQUIRE(module.order == std::vector<std::string>{"/chat", "/chat/say"});
+            }
+        }
+    }
+}
+
+SCENARIO("observers run stage by stage") {
+    GIVEN("an observer on /a in each stage, registered Conclude, Handle, Prepare, Gate") {
+        recording_module module; // Before the instance, so it outlives the worker.
+        phalanx::instance instance;
+        const auto surface = connect(instance);
+        module.observe(surface, "/a", PHALANX_STAGE_CONCLUDE, "Conclude");
+        module.observe(surface, "/a", PHALANX_STAGE_HANDLE, "Handle");
+        module.observe(surface, "/a", PHALANX_STAGE_PREPARE, "Prepare");
+        module.observe(surface, "/a", PHALANX_STAGE_GATE, "Gate");
+
+        WHEN("a command for /a is submitted") {
+            REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+            instance.stop();
+
+            THEN("they run Gate, Prepare, Handle, Conclude") {
+                REQUIRE(module.order ==
+                        std::vector<std::string>{"Gate", "Prepare", "Handle", "Conclude"});
+            }
+        }
+    }
+}
+
+SCENARIO("stage order outranks path depth") {
+    GIVEN("a Handle observer on /chat, then a Gate observer on /chat/say") {
+        recording_module module; // Before the instance, so it outlives the worker.
+        phalanx::instance instance;
+        const auto surface = connect(instance);
+        module.observe(surface, "/chat", PHALANX_STAGE_HANDLE, "Handle /chat");
+        module.observe(surface, "/chat/say", PHALANX_STAGE_GATE, "Gate /chat/say");
+
+        WHEN("a command for /chat/say is submitted") {
+            REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
+            instance.stop();
+
+            THEN("the Gate observer on /chat/say runs before the Handle observer on /chat") {
+                REQUIRE(module.order == std::vector<std::string>{"Gate /chat/say", "Handle /chat"});
             }
         }
     }
