@@ -380,6 +380,23 @@ TEST_CASE("a conflict waiting on another conflict runs after it", "[instance]") 
     REQUIRE(recording.order == std::vector<std::string>{"X", "Y", "P", "Q"});
 }
 
+TEST_CASE("a conflict that waits on another, through others, runs after it", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B", "A"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "W", "A", "X"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "X", nullptr, "W"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    // B waits on W only through A, but that still puts the conflict between W
+    // and X first.
+    REQUIRE(recording.order == std::vector<std::string>{"W", "X", "A", "B"});
+}
+
 TEST_CASE("declarations chain, whatever order the observers registered in", "[instance]") {
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;

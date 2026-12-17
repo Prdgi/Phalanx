@@ -140,8 +140,9 @@ std::vector<std::size_t> count_waiting(std::span<const covering> tied) {
 // declarations give. Among observers free to run next, the earliest registered
 // runs first. When declarations conflict, the earliest registered observer
 // heading the conflict runs first, and the other declarations still hold.
-// Quadratic in the number of tied observers, cubic only while a conflict is
-// broken; with no declarations it keeps registration order at linear cost.
+// Quadratic in the number of tied observers when nothing conflicts; breaking a
+// conflict costs up to cubic time, once per conflict, so quartic at worst.
+// With no declarations it keeps registration order at linear cost.
 void append_in_declared_order(std::span<const covering> tied, std::vector<observer_call>& calls) {
     const auto declares = [](const covering& entry) {
         return entry.order.before != no_name || entry.order.after != no_name;

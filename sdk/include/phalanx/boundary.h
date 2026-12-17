@@ -81,11 +81,11 @@ typedef struct phalanx_observer_decl {
      * Observers on the same path in the same stage run in the order their
      * #run_before and #run_after declarations give; among those free to run
      * next, the earliest registered runs first. When declarations conflict,
-     * the earliest registered observer in a conflict that no other observer
-     * waits on runs first, and every declaration outside the conflict still
-     * holds; no observer is dropped or run twice. For paths that start with
-     * '/', a declaration never reorders observers on different paths or in
-     * different stages.
+     * the earliest registered observer in a conflict that waits on no
+     * observer outside it runs first, and every declaration outside the
+     * conflict still holds; no observer is dropped or run twice. A
+     * declaration never reorders observers in different stages, nor, for
+     * paths that start with '/', observers on different paths.
      */
     const char* path;
     /**
