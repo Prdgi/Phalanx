@@ -83,7 +83,7 @@ A change is done when every item below holds. This is the only copy: change it h
 - [ ] Behaviour test written first, seen failing, now passing
 - [ ] Unit tests alone give 100% line and function coverage; branches reviewed
 - [ ] Every coverage exclusion carries an in-code reason
-- [ ] No compiler warnings (MSVC locally, GCC in CI); format check passes
+- [ ] No compiler warnings; format check passes
 - [ ] New public declarations documented (docs job passes)
 - [ ] Names use glossary terms, never the "Avoid" synonyms
 - [ ] Follows this guide: function size, naming, comments, C++ rules
