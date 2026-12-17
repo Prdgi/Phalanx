@@ -23,7 +23,7 @@ struct counter {
     }
 
     phalanx_observer_decl on(const char* path) {
-        return {path, PHALANX_STAGE_HANDLE, &count, this, nullptr, nullptr};
+        return {path, PHALANX_STAGE_HANDLE, &count, this, nullptr, nullptr, nullptr};
     }
 };
 
@@ -46,9 +46,10 @@ struct recorder {
     }
 
     phalanx_observer_decl on(const char* path, phalanx_stage stage, const char* label,
-                             const char* run_before = nullptr) {
+                             const char* run_before = nullptr, const char* run_after = nullptr) {
         auto& entry = observers.emplace_back(observed{this, path, label});
-        return {entry.path.c_str(), stage, &record, &entry, entry.label.c_str(), run_before};
+        const char* const name = entry.label.c_str();
+        return {entry.path.c_str(), stage, &record, &entry, name, run_before, run_after};
     }
 
     // A Handle observer, labelled with its path.
@@ -306,4 +307,18 @@ TEST_CASE("an observer declared to run before another on its path runs first", "
 
     // C is free to run first and was registered before A, so it still leads.
     REQUIRE(recording.order == std::vector<std::string>{"C", "A", "B"});
+}
+
+TEST_CASE("an observer declared to run after another on its path runs later", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", nullptr, "C"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "C"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"B", "C", "A"});
 }

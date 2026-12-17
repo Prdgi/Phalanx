@@ -25,9 +25,12 @@ static phalanx_submit_result accept_all(void* module, const char* path) {
 /* A module written in C declares an observer, ordering included, as plain data
  * and reaches a stub module surface through the table. */
 int phalanx_sdk_module_surface_works_in_c(void) {
-    phalanx_observer_decl registered = {NULL, PHALANX_STAGE_GATE, NULL, NULL, NULL, NULL};
+    phalanx_observer_decl registered = {NULL, PHALANX_STAGE_GATE, NULL, NULL, NULL, NULL, NULL};
     phalanx_module_surface surface = {NULL, record_observer, accept_all};
-    phalanx_observer_decl observer = {"/a", PHALANX_STAGE_HANDLE, NULL, NULL, "first", "second"};
+    phalanx_observer_decl observer = {"/a", PHALANX_STAGE_HANDLE, NULL, NULL, NULL, NULL, NULL};
+    observer.observer_name = "first";
+    observer.run_before = "second";
+    observer.run_after = "zeroth";
     surface.module = &registered;
 
     surface.register_observer(surface.module, &observer);
@@ -35,5 +38,6 @@ int phalanx_sdk_module_surface_works_in_c(void) {
     return registered.stage == PHALANX_STAGE_HANDLE &&
            strcmp(registered.observer_name, "first") == 0 &&
            strcmp(registered.run_before, "second") == 0 &&
+           strcmp(registered.run_after, "zeroth") == 0 &&
            surface.submit(surface.module, "/a") == PHALANX_SUBMIT_ACCEPTED;
 }

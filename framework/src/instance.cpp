@@ -35,10 +35,11 @@ struct observer_call {
 using name_id = std::size_t;
 constexpr name_id no_name = std::numeric_limits<name_id>::max();
 
-// An observer's own name and the names it declared to run before.
+// An observer's own name and the names it declared to run before and after.
 struct ordering {
     name_id name;
     name_id before;
+    name_id after;
 };
 
 struct observer {
@@ -61,9 +62,10 @@ struct covering {
 // Null and "" both mean no name.
 std::string name_or_empty(const char* name) { return name == nullptr ? std::string{} : name; }
 
-// Whether `first` declared that it runs before `second`.
+// Whether either one's declarations put `first` before `second`.
 bool runs_before(const ordering& first, const ordering& second) noexcept {
-    return first.before != no_name && first.before == second.name;
+    return (first.before != no_name && first.before == second.name) ||
+           (second.after != no_name && second.after == first.name);
 }
 
 // The earliest-registered observer whose predecessors have all run, or
@@ -185,8 +187,11 @@ void instance::state::register_observer(void* module,
     observer added{declared->path, declared->stage, {declared->run, declared->user_data}, {}};
     auto name = name_or_empty(declared->observer_name);
     auto before = name_or_empty(declared->run_before);
+    auto after = name_or_empty(declared->run_after);
     const std::scoped_lock lock{owner.mutex_};
-    added.order = {owner.intern(record, std::move(name)), owner.intern(record, std::move(before))};
+    added.order.name = owner.intern(record, std::move(name));
+    added.order.before = owner.intern(record, std::move(before));
+    added.order.after = owner.intern(record, std::move(after));
     owner.observers_.push_back(std::move(added));
 }
 

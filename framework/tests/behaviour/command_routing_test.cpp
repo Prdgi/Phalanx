@@ -20,7 +20,7 @@ struct counting_module {
     }
 
     void start(phalanx::module_surface surface, const char* path) {
-        surface.observe({path, PHALANX_STAGE_HANDLE, &count, this, nullptr, nullptr});
+        surface.observe({path, PHALANX_STAGE_HANDLE, &count, this, nullptr, nullptr, nullptr});
     }
 };
 
@@ -44,10 +44,11 @@ struct recording_module {
     }
 
     void observe(phalanx::module_surface surface, const char* path, phalanx_stage stage,
-                 const char* label, const char* run_before = nullptr) {
+                 const char* label, const char* run_before = nullptr,
+                 const char* run_after = nullptr) {
         auto& entry = observers.emplace_back(observed{this, path, label});
-        surface.observe(
-            {entry.path.c_str(), stage, &record, &entry, entry.label.c_str(), run_before});
+        const char* const name = entry.label.c_str();
+        surface.observe({entry.path.c_str(), stage, &record, &entry, name, run_before, run_after});
     }
 
     // A Handle observer, labelled with its path.
@@ -210,6 +211,23 @@ SCENARIO("an observer declared to run before another runs first") {
             instance.stop();
 
             THEN("A runs before B") { REQUIRE(module.order == std::vector<std::string>{"A", "B"}); }
+        }
+    }
+}
+
+SCENARIO("an observer declared to run after another runs later") {
+    GIVEN("Handle observers A and B on /a, registered A first, A declared to run after B") {
+        recording_module module; // Before the instance, so it outlives the worker.
+        phalanx::instance instance;
+        const auto surface = connect(instance);
+        module.observe(surface, "/a", PHALANX_STAGE_HANDLE, "A", nullptr, "B");
+        module.observe(surface, "/a", PHALANX_STAGE_HANDLE, "B");
+
+        WHEN("a command for /a is submitted") {
+            REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+            instance.stop();
+
+            THEN("B runs before A") { REQUIRE(module.order == std::vector<std::string>{"B", "A"}); }
         }
     }
 }
