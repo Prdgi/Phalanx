@@ -10,12 +10,5 @@ Closes #
 
 ## Definition of done
 
-Details in [CONTRIBUTING.md](https://github.com/Prdgi/Phalanx_test_claude_2/blob/main/CONTRIBUTING.md).
-
-- [ ] Unit tests alone give 100% line and function coverage; branches reviewed
-- [ ] Every coverage exclusion carries an in-code reason
-- [ ] No compiler warnings; format check passes
-- [ ] New public declarations documented (docs job passes)
-- [ ] Names use glossary terms, never the "Avoid" synonyms
-- [ ] Follows CONTRIBUTING.md: function size, naming, comments, C++ rules
-- [ ] Pull request lists the tests written first
+<!-- dod:insert -->
+See [CONTRIBUTING.md › Definition of done](../blob/main/CONTRIBUTING.md#definition-of-done).
