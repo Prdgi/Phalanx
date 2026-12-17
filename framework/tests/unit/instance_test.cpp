@@ -4,7 +4,11 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
+#include <array>
 #include <atomic>
+#include <deque>
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -20,6 +24,28 @@ struct counter {
 
     phalanx_observer_decl on(const char* path) {
         return {path, PHALANX_STAGE_HANDLE, &count, this};
+    }
+};
+
+// Records the path of each observer as it runs. Entries live in a deque so the
+// address handed over as user data never moves.
+struct recorder {
+    struct observed {
+        recorder* owner;
+        std::string path;
+    };
+
+    std::deque<observed> observers;
+    std::vector<std::string> order;
+
+    static void record(const phalanx_command_surface* /*command*/, void* entry) {
+        const auto& ran = *static_cast<observed*>(entry);
+        ran.owner->order.push_back(ran.path);
+    }
+
+    phalanx_observer_decl on(const char* path) {
+        auto& entry = observers.emplace_back(observed{this, path});
+        return {entry.path.c_str(), PHALANX_STAGE_HANDLE, &record, &entry};
     }
 };
 
@@ -168,4 +194,23 @@ TEST_CASE("observers on a path and a path below it each run once", "[instance]")
 
     REQUIRE(parent.runs == 1);
     REQUIRE(child.runs == 1);
+}
+
+TEST_CASE("observers on shorter paths run first, whatever order they registered in", "[instance]") {
+    using paths = std::array<const char*, 3>;
+    const auto registered =
+        GENERATE(paths{"/", "/chat", "/chat/say"}, paths{"/", "/chat/say", "/chat"},
+                 paths{"/chat", "/", "/chat/say"}, paths{"/chat", "/chat/say", "/"},
+                 paths{"/chat/say", "/", "/chat"}, paths{"/chat/say", "/chat", "/"});
+    recorder observed; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    for (const auto* path : registered) {
+        surface.observe(observed.on(path));
+    }
+
+    REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.order == std::vector<std::string>{"/", "/chat", "/chat/say"});
 }

@@ -4,6 +4,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
+#include <deque>
+#include <string>
+#include <vector>
 
 namespace {
 
@@ -18,6 +21,29 @@ struct counting_module {
 
     void start(phalanx::module_surface surface, const char* path) {
         surface.observe({path, PHALANX_STAGE_HANDLE, &count, this});
+    }
+};
+
+// A module that records the path of each of its Handle observers as it runs,
+// so a test can see the order they ran in. Each observer gets its own entry,
+// kept in a deque so the address handed over as user data never moves.
+struct recording_module {
+    struct observed {
+        recording_module* owner;
+        std::string path;
+    };
+
+    std::deque<observed> observers;
+    std::vector<std::string> order;
+
+    static void record(const phalanx_command_surface* /*command*/, void* entry) {
+        const auto& ran = *static_cast<observed*>(entry);
+        ran.owner->order.push_back(ran.path);
+    }
+
+    void observe(phalanx::module_surface surface, const char* path) {
+        auto& entry = observers.emplace_back(observed{this, path});
+        surface.observe({entry.path.c_str(), PHALANX_STAGE_HANDLE, &record, &entry});
     }
 };
 
@@ -98,6 +124,25 @@ SCENARIO("a command with no matching observer is not an error") {
                 REQUIRE(unmatched == phalanx::submit_result::accepted);
             }
             THEN("the observer runs only for the command for /a") { REQUIRE(module.runs == 1); }
+        }
+    }
+}
+
+SCENARIO("ancestors run before descendants within a stage") {
+    GIVEN("Handle observers on /chat/say and on /chat, the deeper one registered first") {
+        recording_module module; // Before the instance, so it outlives the worker.
+        phalanx::instance instance;
+        const auto surface = connect(instance);
+        module.observe(surface, "/chat/say");
+        module.observe(surface, "/chat");
+
+        WHEN("a command for /chat/say is submitted") {
+            REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
+            instance.stop();
+
+            THEN("the /chat observer runs before the /chat/say observer") {
+                REQUIRE(module.order == std::vector<std::string>{"/chat", "/chat/say"});
+            }
         }
     }
 }

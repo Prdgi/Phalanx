@@ -1,6 +1,8 @@
 #include <phalanx/instance.hpp>
 
+#include <algorithm>
 #include <condition_variable>
+#include <cstddef>
 #include <deque>
 #include <mutex>
 #include <string>
@@ -25,6 +27,12 @@ struct observer_call {
 
 struct observer {
     std::string path;
+    observer_call call;
+};
+
+// An observer that covers a command's path, with how deep its own path is.
+struct covering {
+    std::size_t depth;
     observer_call call;
 };
 
@@ -131,16 +139,26 @@ bool instance::state::next(std::string& path) {
     return true;
 }
 
-// Copied out under the lock, so observers run without holding it.
+// Copied out under the lock, so observers run without holding it. The
+// observers covering one path are all prefixes of it, so the length of an
+// observer's path is its depth, and sorting by it runs ancestors first.
 std::vector<observer_call> instance::state::matching(const std::string& path) {
-    const std::scoped_lock lock{mutex_};
-    std::vector<observer_call> found;
-    for (const auto& candidate : observers_) {
-        if (covers(candidate.path, path)) {
-            found.push_back(candidate.call);
+    std::vector<covering> found;
+    {
+        const std::scoped_lock lock{mutex_};
+        for (const auto& candidate : observers_) {
+            if (covers(candidate.path, path)) {
+                found.push_back({candidate.path.size(), candidate.call});
+            }
         }
     }
-    return found;
+    std::ranges::stable_sort(found, {}, &covering::depth);
+    std::vector<observer_call> calls;
+    calls.reserve(found.size());
+    for (const auto& next : found) {
+        calls.push_back(next.call);
+    }
+    return calls;
 }
 
 void instance::state::work() {
