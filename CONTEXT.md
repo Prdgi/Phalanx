@@ -17,7 +17,7 @@ The data a command carries, which the framework conveys without interpreting.
 _Avoid_: Body, arguments, message
 
 **Observer**:
-A handler that a module registers with the framework to handle a command.
+A handler that a module registers with the framework to handle a command. It has a name unique within its module, which other observers use to run before or after it.
 _Avoid_: Handler, listener, service
 
 **Follow-on command**:
