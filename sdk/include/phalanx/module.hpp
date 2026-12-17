@@ -42,6 +42,8 @@ class module_surface {
 
     /**
      * @brief Registers an observer for its path and every path below it.
+     *
+     * Within a stage, observers on shorter paths run first.
      * @param observer The observer, declared as plain data. The framework copies it.
      */
     void observe(const phalanx_observer_decl& observer) const {

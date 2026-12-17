@@ -74,6 +74,9 @@ typedef struct phalanx_observer_decl {
      * The observer also applies to every path below it, so "/chat" covers
      * "/chat/say" but not "/chatroom", and "/" covers every path. Paths are
      * compared byte for byte: case matters and ".." has no special meaning.
+     *
+     * Within a stage, observers on shorter paths run first, so an observer on
+     * "/chat" runs before one on "/chat/say".
      */
     const char* path;
     /** @brief The stage the observer runs in. */
