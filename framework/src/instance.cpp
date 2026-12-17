@@ -155,8 +155,8 @@ std::vector<observer_call> instance::state::matching(const std::string& path) {
     std::ranges::stable_sort(found, {}, &covering::depth);
     std::vector<observer_call> calls;
     calls.reserve(found.size());
-    for (const auto& next : found) {
-        calls.push_back(next.call);
+    for (const auto& entry : found) {
+        calls.push_back(entry.call);
     }
     return calls;
 }

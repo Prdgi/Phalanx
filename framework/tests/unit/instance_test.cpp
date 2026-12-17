@@ -202,15 +202,15 @@ TEST_CASE("observers on shorter paths run first, whatever order they registered 
         GENERATE(paths{"/", "/chat", "/chat/say"}, paths{"/", "/chat/say", "/chat"},
                  paths{"/chat", "/", "/chat/say"}, paths{"/chat", "/chat/say", "/"},
                  paths{"/chat/say", "/", "/chat"}, paths{"/chat/say", "/chat", "/"});
-    recorder observed; // Before the instance, so it outlives the worker.
+    recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
     for (const auto* path : registered) {
-        surface.observe(observed.on(path));
+        surface.observe(recording.on(path));
     }
 
     REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
     instance.stop();
 
-    REQUIRE(observed.order == std::vector<std::string>{"/", "/chat", "/chat/say"});
+    REQUIRE(recording.order == std::vector<std::string>{"/", "/chat", "/chat/say"});
 }
