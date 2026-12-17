@@ -79,3 +79,25 @@ SCENARIO("an observer does not handle a command sent above its path") {
         }
     }
 }
+
+SCENARIO("a command with no matching observer is not an error") {
+    GIVEN("an instance with a module whose Handle observer is on /a") {
+        phalanx::instance instance;
+        counting_module module;
+        const auto surface = connect(instance);
+        module.start(surface, "/a");
+
+        WHEN("a command for /b is submitted, then a command for /a") {
+            const auto unmatched = surface.submit("/b");
+            REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+            instance.stop();
+
+            THEN("the command for /b is accepted") {
+                REQUIRE(unmatched == phalanx::submit_result::accepted);
+            }
+            // The command for /b ran nothing, and the instance carried on to
+            // the command for /a.
+            THEN("the observer runs only for the command for /a") { REQUIRE(module.runs == 1); }
+        }
+    }
+}
