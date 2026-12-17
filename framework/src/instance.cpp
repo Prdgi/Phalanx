@@ -9,6 +9,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 // Defined so that observers get a real object; it gains entries as the command
@@ -113,9 +114,9 @@ void instance::state::stop() {
 
 void instance::state::register_observer(void* module, const phalanx_observer_decl* declared) {
     auto& owner = *static_cast<module_record*>(module)->owner;
+    observer added{declared->path, declared->stage, {declared->run, declared->user_data}};
     const std::scoped_lock lock{owner.mutex_};
-    owner.observers_.push_back(
-        {declared->path, declared->stage, {declared->run, declared->user_data}});
+    owner.observers_.push_back(std::move(added));
 }
 
 phalanx_submit_result instance::state::submit(void* module, const char* path) {
@@ -178,7 +179,7 @@ void instance::state::run_stage(const std::string& path, phalanx_stage stage,
 }
 
 // Each stage resolves its observers as it starts, so an observer registered
-// mid-command can take part only in a later stage (#39).
+// mid-command can take part only in a later stage.
 void instance::state::work() {
     std::string path;
     while (next(path)) {
