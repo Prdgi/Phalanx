@@ -78,6 +78,14 @@ typedef struct phalanx_observer_decl {
      * Within a stage, observers on shorter paths run first, so an observer on
      * "/chat" runs before one on "/chat/say". Stage order outranks path depth:
      * a Gate observer on "/chat/say" runs before a Handle observer on "/chat".
+     * Observers on the same path in the same stage run in the order their
+     * #run_before and #run_after declarations give; among those free to run
+     * next, the earliest registered runs first. When declarations conflict,
+     * the earliest registered observer in a conflict that waits on no
+     * observer outside it runs first, and every declaration outside the
+     * conflict still holds; no observer is dropped or run twice. A
+     * declaration never reorders observers in different stages, nor, for
+     * paths that start with '/', observers on different paths.
      */
     const char* path;
     /**
@@ -92,6 +100,33 @@ typedef struct phalanx_observer_decl {
      * to must outlive the instance.
      */
     void* user_data;
+    /**
+     * @brief The observer's name, such as "check", or null or "" for none.
+     *
+     * Unique within the module that registers it; a module's other observers
+     * use it to run before or after this one. A name never contains ':',
+     * which is reserved for naming another module's observers. The framework
+     * copies the string, so it need only stay valid during registration.
+     */
+    const char* observer_name;
+    /**
+     * @brief The name of an observer, in the same module, that this observer
+     * runs before, or null or "" for none.
+     *
+     * It applies to every observer of the module with that name on the same
+     * path in the same stage, never to this observer itself. Naming no such
+     * observer has no effect. A name with ':' names no observer: it is
+     * reserved for naming another module's observers. The framework copies
+     * the string, so it need only stay valid during registration.
+     */
+    const char* run_before;
+    /**
+     * @brief The name of an observer, in the same module, that this observer
+     * runs after, or null or "" for none.
+     *
+     * It follows the same rules as #run_before.
+     */
+    const char* run_after;
 } phalanx_observer_decl;
 
 /**

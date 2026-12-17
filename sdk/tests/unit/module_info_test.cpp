@@ -46,7 +46,12 @@ struct stub_surface {
 
 TEST_CASE("module_surface passes an observer to the C surface", "[module]") {
     stub_surface stub;
-    const phalanx_observer_decl observer{"/a", PHALANX_STAGE_HANDLE, nullptr, nullptr};
+    const auto observer = [] {
+        phalanx_observer_decl declared{};
+        declared.path = "/a";
+        declared.stage = PHALANX_STAGE_HANDLE;
+        return declared;
+    }();
 
     phalanx::module_surface{stub.table}.observe(observer);
 

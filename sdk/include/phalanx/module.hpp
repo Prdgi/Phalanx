@@ -45,7 +45,8 @@ class module_surface {
      *
      * Observers run stage by stage: every observer in an earlier stage runs
      * before any in a later one. Within a stage, observers on shorter paths run
-     * first.
+     * first. Observers on the same path run in the order their run-before and
+     * run-after declarations give, and otherwise in the order they registered.
      * @param observer The observer, declared as plain data. The framework copies it.
      */
     void observe(const phalanx_observer_decl& observer) const {

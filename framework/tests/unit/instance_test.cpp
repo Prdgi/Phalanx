@@ -23,12 +23,13 @@ struct counter {
     }
 
     phalanx_observer_decl on(const char* path) {
-        return {path, PHALANX_STAGE_HANDLE, &count, this};
+        return {path, PHALANX_STAGE_HANDLE, &count, this, nullptr, nullptr, nullptr};
     }
 };
 
-// Records a label for each observer as it runs. Entries live in a deque so the
-// address handed over as user data never moves.
+// Records a label for each observer as it runs; each observer is named by its
+// label. Entries live in a deque so the address handed over as user data never
+// moves.
 struct recorder {
     struct observed {
         recorder* owner;
@@ -44,13 +45,22 @@ struct recorder {
         ran.owner->order.push_back(ran.label);
     }
 
-    phalanx_observer_decl on(const char* path, phalanx_stage stage, const char* label) {
+    phalanx_observer_decl on(const char* path, phalanx_stage stage, const char* label,
+                             const char* run_before = nullptr, const char* run_after = nullptr) {
         auto& entry = observers.emplace_back(observed{this, path, label});
-        return {entry.path.c_str(), stage, &record, &entry};
+        const char* const name = entry.label.c_str();
+        return {entry.path.c_str(), stage, &record, &entry, name, run_before, run_after};
     }
 
     // A Handle observer, labelled with its path.
     phalanx_observer_decl on(const char* path) { return on(path, PHALANX_STAGE_HANDLE, path); }
+
+    // A Handle observer on /a with no name.
+    phalanx_observer_decl unnamed(const char* label) {
+        auto declared = on("/a", PHALANX_STAGE_HANDLE, label);
+        declared.observer_name = nullptr;
+        return declared;
+    }
 };
 
 struct staged {
@@ -58,8 +68,8 @@ struct staged {
     const char* label;
 };
 
-phalanx::module_surface connect(phalanx::instance& instance) {
-    const auto connection = instance.connect(phalanx::make_module_info("example", "1.0.0"));
+phalanx::module_surface connect(phalanx::instance& instance, const char* name = "example") {
+    const auto connection = instance.connect(phalanx::make_module_info(name, "1.0.0"));
     REQUIRE(connection.result == phalanx::connect_result::accepted);
     REQUIRE(connection.surface != nullptr);
     return phalanx::module_surface{*connection.surface};
@@ -289,4 +299,283 @@ TEST_CASE("stages with no matching observer are passed over", "[instance]") {
     instance.stop();
 
     REQUIRE(recording.order == std::vector<std::string>{"Prepare /a", "Conclude /a"});
+}
+
+TEST_CASE("an observer declared to run before another on its path runs first", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "C"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    // C is free to run first and was registered before A, so it still leads.
+    REQUIRE(recording.order == std::vector<std::string>{"C", "A", "B"});
+}
+
+TEST_CASE("an observer declared to run after another on its path runs later", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", nullptr, "C"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "C"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"B", "C", "A"});
+}
+
+TEST_CASE("conflicting declarations never drop or repeat an observer", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B", "A"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "C", nullptr, "A"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "D"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    // D is free, so it runs first. A and B conflict, so A, registered first,
+    // runs next. C still runs after A, as it declared.
+    REQUIRE(recording.order == std::vector<std::string>{"D", "A", "B", "C"});
+}
+
+TEST_CASE("an observer waiting on a conflict still runs after it", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "C", nullptr, "A"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B", "A"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    // C was registered first but waits on A, so A, first in the conflict,
+    // leads. That frees B and C, and C was registered earlier.
+    REQUIRE(recording.order == std::vector<std::string>{"A", "C", "B"});
+}
+
+TEST_CASE("a conflict waiting on another conflict runs after it", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "P", "Q", "Y"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "Q", "P"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "X", "Y"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "Y", "X"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    // P and Q conflict, and so do X and Y, but P also runs after Y, so the
+    // conflict between X and Y is settled first.
+    REQUIRE(recording.order == std::vector<std::string>{"X", "Y", "P", "Q"});
+}
+
+TEST_CASE("a conflict that waits on another, through others, runs after it", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B", "A"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "W", "A", "X"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "X", nullptr, "W"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    // B waits on W only through A, but that still puts the conflict between W
+    // and X first.
+    REQUIRE(recording.order == std::vector<std::string>{"W", "X", "A", "B"});
+}
+
+TEST_CASE("declarations chain, whatever order the observers registered in", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "C"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B", "C"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"A", "B", "C"});
+}
+
+TEST_CASE("an observer may declare both what it runs before and after", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "C", "B", "A"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"A", "C", "B"});
+}
+
+TEST_CASE("a declaration naming no observer has no effect", "[instance]") {
+    const auto* const missing = GENERATE("missing", "");
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.unnamed("first"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", missing, missing));
+    surface.observe(recording.unnamed("last"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"first", "A", "last"});
+}
+
+TEST_CASE("an observer named \"\" has no name", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "Z", nullptr, ""));
+    auto empty = recording.on("/a", PHALANX_STAGE_HANDLE, "Y");
+    empty.observer_name = "";
+    surface.observe(empty);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "X", ""));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"Z", "Y", "X"});
+}
+
+TEST_CASE("a name with ':' names no observer", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "example:B"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "example:B"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"example:B", "A"});
+}
+
+TEST_CASE("a declaration never applies to its own observer", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "A"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"A", "B"});
+}
+
+TEST_CASE("a declaration applies to every observer of the module with that name", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "after both", nullptr, "check"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "check"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "check"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "before both", "check"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "last"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order ==
+            std::vector<std::string>{"before both", "check", "check", "after both", "last"});
+}
+
+TEST_CASE("an observer sharing a name follows the others with that name", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "check", nullptr, "check"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "check"));
+    recording.observers.back().label = "second check";
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"second check", "check"});
+}
+
+TEST_CASE("a declaration never reorders observers on different paths", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/chat/say", PHALANX_STAGE_HANDLE, "A", "B"));
+    surface.observe(recording.on("/chat", PHALANX_STAGE_HANDLE, "B"));
+
+    REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"B", "A"});
+}
+
+TEST_CASE("a declaration never reorders observers in different stages", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "G"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+    surface.observe(recording.on("/a", PHALANX_STAGE_GATE, "G"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"G", "A", "B"});
+}
+
+TEST_CASE("a name refers only to observers of the declaring module", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto other = connect(instance, "other");
+    const auto declaring = connect(instance, "declaring");
+    other.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+    declaring.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
+
+    REQUIRE(declaring.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"B", "A"});
+}
+
+TEST_CASE("names are copied when an observer registers", "[instance]") {
+    constexpr auto long_name = "a name too long for any small-string buffer, so it is on the heap";
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B", nullptr, long_name));
+    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "D"));
+    {
+        std::string name{long_name};
+        std::string before{"D"};
+        auto named = recording.on("/a", PHALANX_STAGE_HANDLE, "A");
+        named.observer_name = name.c_str();
+        surface.observe(named);
+        auto declaring = recording.on("/a", PHALANX_STAGE_HANDLE, "E");
+        declaring.run_before = before.c_str();
+        surface.observe(declaring);
+        name.assign(name.size(), 'x');
+        before.assign(before.size(), 'x');
+    }
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"A", "B", "E", "D"});
 }

@@ -5,7 +5,11 @@
 #include <condition_variable>
 #include <cstddef>
 #include <deque>
+#include <iterator>
+#include <limits>
+#include <map>
 #include <mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -27,10 +31,23 @@ struct observer_call {
     void* user_data;
 };
 
+// Stands for an observer name within one module, so ordering compares numbers
+// instead of copying strings under the lock.
+using name_id = std::size_t;
+constexpr name_id no_name = std::numeric_limits<name_id>::max();
+
+// An observer's own name and the names it declared to run before and after.
+struct ordering {
+    name_id name;
+    name_id before;
+    name_id after;
+};
+
 struct observer {
     std::string path;
     phalanx_stage stage;
     observer_call call;
+    ordering order;
 };
 
 constexpr std::array stage_order{PHALANX_STAGE_GATE, PHALANX_STAGE_PREPARE, PHALANX_STAGE_HANDLE,
@@ -39,8 +56,114 @@ constexpr std::array stage_order{PHALANX_STAGE_GATE, PHALANX_STAGE_PREPARE, PHAL
 // An observer that covers a command's path, with how deep its own path is.
 struct covering {
     std::size_t depth;
+    ordering order;
     observer_call call;
 };
+
+// Null and "" both mean no name.
+std::string name_or_empty(const char* name) { return name == nullptr ? std::string{} : name; }
+
+// Whether either one's declarations put `first` before `second`.
+bool runs_before(const ordering& first, const ordering& second) noexcept {
+    return (first.before != no_name && first.before == second.name) ||
+           (second.after != no_name && second.after == first.name);
+}
+
+// The observers not yet run that `from` leads to by following declarations:
+// forwards to those it runs before, or backwards to those it runs after.
+std::vector<bool> reachable(std::span<const covering> tied, const std::vector<bool>& done,
+                            std::size_t from, bool forwards) {
+    std::vector<bool> seen(tied.size(), false);
+    std::vector<std::size_t> pending{from};
+    while (!pending.empty()) {
+        const auto at = pending.back();
+        pending.pop_back();
+        for (std::size_t other = 0; other < tied.size(); ++other) {
+            const auto& first = tied[forwards ? at : other].order;
+            const auto& second = tied[forwards ? other : at].order;
+            if (!done[other] && !seen[other] && other != at && runs_before(first, second)) {
+                seen[other] = true;
+                pending.push_back(other);
+            }
+        }
+    }
+    return seen;
+}
+
+// Whether `candidate` heads a conflict: every observer not yet run that must
+// run before it also waits on it, so running it first breaks only declarations
+// inside the conflict.
+bool heads_conflict(std::span<const covering> tied, const std::vector<bool>& done,
+                    std::size_t candidate) {
+    const auto before = reachable(tied, done, candidate, false);
+    const auto after = reachable(tied, done, candidate, true);
+    for (std::size_t index = 0; index < tied.size(); ++index) {
+        if (before[index] && !after[index]) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The next observer to run: the earliest registered whose predecessors have
+// all run or, when declarations conflict, the earliest registered that heads a
+// conflict, so no observer is ever dropped. `tied.size()` once all have run.
+std::size_t next_to_run(std::span<const covering> tied, const std::vector<std::size_t>& waiting,
+                        const std::vector<bool>& done) {
+    for (std::size_t index = 0; index < tied.size(); ++index) {
+        if (!done[index] && waiting[index] == 0) {
+            return index;
+        }
+    }
+    for (std::size_t index = 0; index < tied.size(); ++index) {
+        if (!done[index] && heads_conflict(tied, done, index)) {
+            return index;
+        }
+    }
+    return tied.size();
+}
+
+// How many observers each observer waits on, by the declarations.
+std::vector<std::size_t> count_waiting(std::span<const covering> tied) {
+    std::vector<std::size_t> waiting(tied.size(), 0);
+    for (std::size_t first = 0; first < tied.size(); ++first) {
+        for (std::size_t second = 0; second < tied.size(); ++second) {
+            if (first != second && runs_before(tied[first].order, tied[second].order)) {
+                ++waiting[second];
+            }
+        }
+    }
+    return waiting;
+}
+
+// Appends observers that path depth leaves tied, in the order their
+// declarations give. Among observers free to run next, the earliest registered
+// runs first. When declarations conflict, the earliest registered observer
+// heading the conflict runs first, and the other declarations still hold.
+// Quadratic in the number of tied observers when nothing conflicts; breaking a
+// conflict costs up to cubic time, once per conflict, so quartic at worst.
+// With no declarations it keeps registration order at linear cost.
+void append_in_declared_order(std::span<const covering> tied, std::vector<observer_call>& calls) {
+    const auto declares = [](const covering& entry) {
+        return entry.order.before != no_name || entry.order.after != no_name;
+    };
+    if (std::ranges::none_of(tied, declares)) {
+        std::ranges::transform(tied, std::back_inserter(calls), &covering::call);
+        return;
+    }
+    auto waiting = count_waiting(tied);
+    std::vector<bool> done(tied.size(), false);
+    for (auto next = next_to_run(tied, waiting, done); next < tied.size();
+         next = next_to_run(tied, waiting, done)) {
+        done[next] = true;
+        calls.push_back(tied[next].call);
+        for (std::size_t later = 0; later < tied.size(); ++later) {
+            if (!done[later] && runs_before(tied[next].order, tied[later].order)) {
+                --waiting[later];
+            }
+        }
+    }
+}
 
 // An observer applies to its path and every path below it. Checking for '/'
 // after the observer's path keeps /chat from covering /chatroom; the root path
@@ -64,15 +187,18 @@ class instance::state {
 
   private:
     // What a module's opaque handle points to, so the C entry points find
-    // their instance.
+    // their instance. Its observer names map to ids unique within the
+    // instance, so equal names in different modules never match.
     struct module_record {
         state* owner;
         phalanx_module_surface surface;
+        std::map<std::string, name_id> names;
     };
 
-    static void register_observer(void* module, const phalanx_observer_decl* declared);
+    static void register_observer(void* module, const phalanx_observer_decl* declared) noexcept;
     static phalanx_submit_result submit(void* module, const char* path);
 
+    name_id intern(module_record& module, std::string name);
     phalanx_submit_result enqueue(const char* path);
     bool next(std::string& path);
     std::vector<observer_call> matching(const std::string& path, phalanx_stage stage);
@@ -85,6 +211,7 @@ class instance::state {
     std::deque<std::string> commands_;
     std::vector<observer> observers_;
     std::vector<std::unique_ptr<module_record>> modules_;
+    name_id next_name_ = 0;
     bool stopping_ = false;
     std::thread worker_; // Last, so it starts only once everything it uses exists.
 };
@@ -112,11 +239,37 @@ void instance::state::stop() {
     }
 }
 
-void instance::state::register_observer(void* module, const phalanx_observer_decl* declared) {
-    auto& owner = *static_cast<module_record*>(module)->owner;
-    observer added{declared->path, declared->stage, {declared->run, declared->user_data}};
+// Noexcept because it is called from C: failing to allocate ends the process
+// instead of unwinding into the module.
+void instance::state::register_observer(void* module,
+                                        const phalanx_observer_decl* declared) noexcept {
+    auto& record = *static_cast<module_record*>(module);
+    auto& owner = *record.owner;
+    observer added{declared->path, declared->stage, {declared->run, declared->user_data}, {}};
+    auto name = name_or_empty(declared->observer_name);
+    auto before = name_or_empty(declared->run_before);
+    auto after = name_or_empty(declared->run_after);
     const std::scoped_lock lock{owner.mutex_};
+    added.order.name = owner.intern(record, std::move(name));
+    added.order.before = owner.intern(record, std::move(before));
+    added.order.after = owner.intern(record, std::move(after));
     owner.observers_.push_back(std::move(added));
+}
+
+// The id of one of a module's observer names, allocated on first use so a
+// declaration can name an observer registered later. A name with ':' is
+// reserved for naming another module's observers
+// (https://github.com/Prdgi/Phalanx_test_claude_2/issues/57), so it names no
+// observer. Called with the lock held.
+name_id instance::state::intern(module_record& module, std::string name) {
+    if (name.empty() || name.find(':') != std::string::npos) {
+        return no_name;
+    }
+    const auto [entry, added] = module.names.try_emplace(std::move(name), next_name_);
+    if (added) {
+        ++next_name_;
+    }
+    return entry->second;
 }
 
 phalanx_submit_result instance::state::submit(void* module, const char* path) {
@@ -151,22 +304,28 @@ bool instance::state::next(std::string& path) {
 // Resolves one stage's observers for a path. Copied out under the lock, so
 // observers run without holding it. The observers covering one path are all
 // prefixes of it, so the length of an observer's path is its depth, and sorting
-// by it runs ancestors first.
+// by it runs ancestors first. Observers of equal depth share a path, and their
+// declarations order them; "/" also covers a path without a leading '/', which
+// https://github.com/Prdgi/Phalanx_test_claude_2/issues/49 will refuse.
 std::vector<observer_call> instance::state::matching(const std::string& path, phalanx_stage stage) {
     std::vector<covering> found;
     {
         const std::scoped_lock lock{mutex_};
         for (const auto& candidate : observers_) {
             if (candidate.stage == stage && covers(candidate.path, path)) {
-                found.push_back({candidate.path.size(), candidate.call});
+                found.push_back({candidate.path.size(), candidate.order, candidate.call});
             }
         }
     }
     std::ranges::stable_sort(found, {}, &covering::depth);
     std::vector<observer_call> calls;
     calls.reserve(found.size());
-    for (const auto& entry : found) {
-        calls.push_back(entry.call);
+    for (auto group = found.begin(); group != found.end();) {
+        const auto depth = group->depth;
+        const auto end = std::find_if(
+            group, found.end(), [depth](const covering& entry) { return entry.depth != depth; });
+        append_in_declared_order({group, end}, calls);
+        group = end;
     }
     return calls;
 }
