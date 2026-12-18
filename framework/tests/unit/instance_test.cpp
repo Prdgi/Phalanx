@@ -9,6 +9,8 @@
 #include <atomic>
 #include <cstddef>
 #include <deque>
+#include <memory>
+#include <semaphore>
 #include <string>
 #include <vector>
 
@@ -759,4 +761,41 @@ TEST_CASE("a stopped instance refuses a command with a payload", "[instance]") {
     REQUIRE(surface.submit("/a", bytes_of("late"), "text/plain") ==
             phalanx::submit_result::refused);
     REQUIRE(observed.reads.empty());
+}
+
+namespace {
+
+// An observer that holds the worker until the test releases it, so the test
+// can act between submitting a command and its observers running.
+struct gate {
+    std::binary_semaphore open{0};
+
+    static void wait(const phalanx_command_surface* /*command*/, void* self) {
+        static_cast<gate*>(self)->open.acquire();
+    }
+};
+
+} // namespace
+
+TEST_CASE("the framework copies the payload, so the submitter may free its buffer at once",
+          "[instance]") {
+    phalanx::instance instance;
+    gate held;
+    reader observed;
+    const auto surface = connect(instance);
+    surface.observe({"/hold", PHALANX_STAGE_HANDLE, &gate::wait, &held, nullptr, nullptr, nullptr});
+    surface.observe(observed.on("/a"));
+    REQUIRE(surface.submit("/hold") == phalanx::submit_result::accepted);
+
+    auto buffer = std::make_unique<std::string>("original");
+    const auto bytes = std::as_bytes(std::span{buffer->data(), buffer->size()});
+    REQUIRE(surface.submit("/a", bytes, buffer->c_str()) == phalanx::submit_result::accepted);
+    buffer->assign("changed!");
+    buffer.reset();
+    held.open.release();
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].payload == bytes_of("original"));
+    REQUIRE(observed.reads[0].format == "original");
 }

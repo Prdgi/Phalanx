@@ -7,8 +7,20 @@
 #include <cstddef>
 #include <string>
 #include <string_view>
+#include <type_traits>
 
 extern "C" int phalanx_sdk_command_surface_works_in_c(void);
+
+// Observers cannot change the payload: nothing they are handed offers a way to
+// write to it. These pin the types, not what a cast could do at run time.
+static_assert(std::is_same_v<phalanx_observer_fn, void (*)(const phalanx_command_surface*, void*)>);
+static_assert(std::is_same_v<decltype(phalanx_command_surface::payload), const phalanx_payload*>);
+static_assert(std::is_same_v<decltype(phalanx_payload::data), const void*>);
+static_assert(std::is_same_v<decltype(phalanx_payload::format), const char*>);
+static_assert(std::is_same_v<decltype(std::declval<const phalanx::command_surface&>().payload()),
+                             std::span<const std::byte>>);
+static_assert(std::is_same_v<decltype(std::declval<const phalanx::command_surface&>().format()),
+                             std::string_view>);
 
 TEST_CASE("command_surface views the payload's bytes", "[command]") {
     const std::array bytes{std::byte{0x00}, std::byte{0xff}};
