@@ -71,9 +71,9 @@ struct recorder {
 // they ran, since the view an observer gets lasts only for its call.
 struct reader {
     struct read {
-        std::vector<std::byte> payload;
-        std::string format;
-        bool payload_non_null;
+        std::vector<std::byte> payload{};
+        std::string format{};
+        bool payload_non_null = false;
     };
 
     std::vector<read> reads;

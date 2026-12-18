@@ -27,12 +27,12 @@ class command_surface {
         : surface_{&surface} {}
 
     /// @return The payload's bytes, exactly as they were submitted.
-    std::span<const std::byte> payload() const noexcept {
+    [[nodiscard]] std::span<const std::byte> payload() const noexcept {
         return {static_cast<const std::byte*>(surface_->payload->data), surface_->payload->size};
     }
 
     /// @return The payload's format, or "" when the submitter set none.
-    std::string_view format() const noexcept { return surface_->payload->format; }
+    [[nodiscard]] std::string_view format() const noexcept { return surface_->payload->format; }
 
   private:
     const phalanx_command_surface* surface_;
