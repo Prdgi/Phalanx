@@ -210,8 +210,9 @@ typedef struct phalanx_module_surface {
     /**
      * @brief Registers an observer. The framework copies @p observer.
      * @param module The surface's own module handle.
-     * @param observer The observer to register. Refused if its path is not
-     * valid; see phalanx_command_decl::path. A refused observer never runs.
+     * @param observer The observer to register. Refused if null, or if its
+     * path is not valid; see phalanx_command_decl::path. A refused observer
+     * never runs.
      * @return Whether the observer was registered.
      */
     phalanx_register_result (*register_observer)(void* module,
