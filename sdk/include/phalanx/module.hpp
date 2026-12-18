@@ -62,7 +62,7 @@ class module_surface {
      * phalanx_observer_decl::stage).
      * @return Whether the observer was registered.
      */
-    register_result observe(const phalanx_observer_decl& observer) const {
+    [[nodiscard]] register_result observe(const phalanx_observer_decl& observer) const {
         return static_cast<register_result>(
             surface_->register_observer(surface_->module, &observer));
     }
@@ -78,8 +78,8 @@ class module_surface {
      * or "" for none.
      * @return Whether the command was accepted.
      */
-    submit_result submit(const char* path, std::span<const std::byte> payload = {},
-                         const char* format = nullptr) const {
+    [[nodiscard]] submit_result submit(const char* path, std::span<const std::byte> payload = {},
+                                       const char* format = nullptr) const {
         const phalanx_command_decl command{path};
         const phalanx_payload carried{payload.data(), payload.size(), format};
         return static_cast<submit_result>(surface_->submit(surface_->module, &command, &carried));

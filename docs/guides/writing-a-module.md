@@ -33,8 +33,13 @@ A module submits a command with a path, a payload and the payload's format tag. 
 
 ```cpp
 const std::string text = R"({"say":"hi"})";
-surface.submit("/chat/say", std::as_bytes(std::span{text}), "application/json");
+if (surface.submit("/chat/say", std::as_bytes(std::span{text}), "application/json") ==
+    phalanx::submit_result::refused) {
+    // Not queued: no observer will see it.
+}
 ```
+
+`submit` and `observe` are `[[nodiscard]]`, so the compiler warns about a call that ignores the answer: a refused command is never queued, and a refused observer never runs.
 
 An observer reads them through the command surface it is handed. The view is read-only and valid only during the observer's call, and the framework owns the memory, so copy anything you need to keep:
 
@@ -74,15 +79,23 @@ The example names every field, because GCC's `-Wextra` warns about any left out 
 
 ```cpp
 // "log" registers first but declares run_after, so "store" runs before it.
-surface.observe({.path = "/chat", .stage = PHALANX_STAGE_HANDLE, .run = log_chat,
-                 .user_data = nullptr, .observer_name = "log", .run_before = nullptr,
-                 .run_after = "store"});
-surface.observe({.path = "/chat", .stage = PHALANX_STAGE_HANDLE, .run = store_chat,
-                 .user_data = nullptr, .observer_name = "store", .run_before = nullptr,
-                 .run_after = nullptr});
-surface.observe({.path = "/chat/say", .stage = PHALANX_STAGE_GATE, .run = check_say,
-                 .user_data = nullptr, .observer_name = "check", .run_before = nullptr,
-                 .run_after = nullptr});
+const auto log_answer = surface.observe({.path = "/chat", .stage = PHALANX_STAGE_HANDLE,
+                                         .run = log_chat, .user_data = nullptr,
+                                         .observer_name = "log", .run_before = nullptr,
+                                         .run_after = "store"});
+const auto store_answer = surface.observe({.path = "/chat", .stage = PHALANX_STAGE_HANDLE,
+                                           .run = store_chat, .user_data = nullptr,
+                                           .observer_name = "store", .run_before = nullptr,
+                                           .run_after = nullptr});
+const auto check_answer = surface.observe({.path = "/chat/say", .stage = PHALANX_STAGE_GATE,
+                                           .run = check_say, .user_data = nullptr,
+                                           .observer_name = "check", .run_before = nullptr,
+                                           .run_after = nullptr});
+if (log_answer == phalanx::register_result::refused ||
+    store_answer == phalanx::register_result::refused ||
+    check_answer == phalanx::register_result::refused) {
+    // A refused observer never runs: the module cannot work as declared.
+}
 ```
 
 A command sent to `/chat/say` runs `check` (Gate), then `store`, then `log` (both Handle).

@@ -58,7 +58,8 @@ TEST_CASE("module_surface passes an observer to the C surface", "[module]") {
         return declared;
     }();
 
-    phalanx::module_surface{stub.table}.observe(observer);
+    REQUIRE(phalanx::module_surface{stub.table}.observe(observer) ==
+            phalanx::register_result::accepted);
 
     REQUIRE(stub.observed == &observer);
 }
