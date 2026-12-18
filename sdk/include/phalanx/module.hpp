@@ -6,6 +6,9 @@
 
 #include <phalanx/boundary.h>
 
+#include <cstddef>
+#include <span>
+
 namespace phalanx {
 
 /// The boundary version this SDK describes; see #PHALANX_BOUNDARY_VERSION.
@@ -55,11 +58,19 @@ class module_surface {
 
     /**
      * @brief Submits a command. Never blocks.
+     *
+     * The framework copies the path, payload and format before returning.
      * @param path The command's path, such as "/a".
+     * @param payload The command's payload; empty by default.
+     * @param format The payload's format, such as "application/json", or null
+     * or "" for none.
      * @return Whether the command was accepted.
      */
-    submit_result submit(const char* path) const {
-        return static_cast<submit_result>(surface_->submit(surface_->module, path));
+    submit_result submit(const char* path, std::span<const std::byte> payload = {},
+                         const char* format = nullptr) const {
+        const phalanx_command_decl command{path};
+        const phalanx_payload carried{payload.data(), payload.size(), format};
+        return static_cast<submit_result>(surface_->submit(surface_->module, &command, &carried));
     }
 
   private:

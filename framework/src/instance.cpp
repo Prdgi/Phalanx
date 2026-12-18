@@ -16,10 +16,6 @@
 #include <utility>
 #include <vector>
 
-// Defined so that observers get a real object; it gains entries as the command
-// surface grows.
-struct phalanx_command_surface {};
-
 namespace phalanx {
 
 namespace {
@@ -58,6 +54,16 @@ struct covering {
     std::size_t depth;
     ordering order;
     observer_call call;
+};
+
+// A command as it waits in the queue: the framework's own copy of what was
+// submitted, so the submitter's buffers need not outlive the submission. The
+// payload is a std::string, whose data() is never null, so an observer always
+// gets a valid pointer, even for an empty payload.
+struct queued_command {
+    std::string path;
+    std::string payload;
+    std::string format;
 };
 
 // Null and "" both mean no name.
@@ -196,11 +202,12 @@ class instance::state {
     };
 
     static void register_observer(void* module, const phalanx_observer_decl* declared) noexcept;
-    static phalanx_submit_result submit(void* module, const char* path);
+    static phalanx_submit_result submit(void* module, const phalanx_command_decl* command,
+                                        const phalanx_payload* payload) noexcept;
 
     name_id intern(module_record& module, std::string name);
-    phalanx_submit_result enqueue(const char* path);
-    bool next(std::string& path);
+    phalanx_submit_result enqueue(queued_command command) noexcept;
+    bool next(queued_command& command);
     std::vector<observer_call> matching(const std::string& path, phalanx_stage stage);
     void run_stage(const std::string& path, phalanx_stage stage,
                    const phalanx_command_surface& command);
@@ -208,7 +215,7 @@ class instance::state {
 
     std::mutex mutex_;
     std::condition_variable ready_;
-    std::deque<std::string> commands_;
+    std::deque<queued_command> commands_;
     std::vector<observer> observers_;
     std::vector<std::unique_ptr<module_record>> modules_;
     name_id next_name_ = 0;
@@ -272,17 +279,24 @@ name_id instance::state::intern(module_record& module, std::string name) {
     return entry->second;
 }
 
-phalanx_submit_result instance::state::submit(void* module, const char* path) {
-    return static_cast<module_record*>(module)->owner->enqueue(path);
+// Copies the command before taking the lock, so other submitters wait only
+// for the queue itself. Noexcept because it is called from C: failing to
+// allocate ends the process instead of unwinding into the module, until
+// https://github.com/Prdgi/Phalanx_test_claude_2/issues/53 refuses instead.
+phalanx_submit_result instance::state::submit(void* module, const phalanx_command_decl* command,
+                                              const phalanx_payload* payload) noexcept {
+    const auto* const bytes = static_cast<const char*>(payload->data);
+    queued_command queued{command->path, {bytes, payload->size}, name_or_empty(payload->format)};
+    return static_cast<module_record*>(module)->owner->enqueue(std::move(queued));
 }
 
-phalanx_submit_result instance::state::enqueue(const char* path) {
+phalanx_submit_result instance::state::enqueue(queued_command command) noexcept {
     {
         const std::scoped_lock lock{mutex_};
         if (stopping_) {
             return PHALANX_SUBMIT_REFUSED;
         }
-        commands_.emplace_back(path);
+        commands_.push_back(std::move(command));
     }
     ready_.notify_one();
     return PHALANX_SUBMIT_ACCEPTED;
@@ -290,13 +304,13 @@ phalanx_submit_result instance::state::enqueue(const char* path) {
 
 // Waits for the next command. False once stopping and nothing is left, so
 // commands already accepted are always processed.
-bool instance::state::next(std::string& path) {
+bool instance::state::next(queued_command& command) {
     std::unique_lock lock{mutex_};
     ready_.wait(lock, [this] { return stopping_ || !commands_.empty(); });
     if (commands_.empty()) {
         return false;
     }
-    path = std::move(commands_.front());
+    command = std::move(commands_.front());
     commands_.pop_front();
     return true;
 }
@@ -338,13 +352,17 @@ void instance::state::run_stage(const std::string& path, phalanx_stage stage,
 }
 
 // Each stage resolves its observers as it starts, so an observer registered
-// mid-command can take part only in a later stage.
+// mid-command can take part only in a later stage. The command stays in this
+// worker's hands until its last stage ends, which keeps every observer's view
+// of the payload valid during its call.
 void instance::state::work() {
-    std::string path;
-    while (next(path)) {
-        const phalanx_command_surface command{};
+    queued_command command;
+    while (next(command)) {
+        const phalanx_payload payload{command.payload.data(), command.payload.size(),
+                                      command.format.c_str()};
+        const phalanx_command_surface surface{&payload};
         for (const auto stage : stage_order) {
-            run_stage(path, stage, command);
+            run_stage(command.path, stage, surface);
         }
     }
 }

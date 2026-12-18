@@ -8,6 +8,8 @@
 #ifndef PHALANX_BOUNDARY_H
 #define PHALANX_BOUNDARY_H
 
+#include <stddef.h>
+
 #ifdef __cplusplus
 extern "C" {
 #endif
@@ -45,12 +47,54 @@ typedef enum phalanx_stage {
 } phalanx_stage;
 
 /**
+ * @brief A payload: the data a command carries, with the format tag its
+ * submitter set. The framework conveys both without interpreting either.
+ *
+ * Fields are only ever appended, so that the struct can grow without moving
+ * the ones already here.
+ */
+typedef struct phalanx_payload {
+    /**
+     * @brief The payload's bytes. When submitting, may be null only when
+     * #size is 0. As the framework hands it to an observer, never null.
+     */
+    const void* data;
+    /** @brief How many bytes #data points to. */
+    size_t size;
+    /**
+     * @brief The payload's format, such as "application/json". When
+     * submitting, null or "" for none. As the framework hands it to an
+     * observer, never null, and "" when the submitter set none.
+     */
+    const char* format;
+} phalanx_payload;
+
+/**
+ * @brief A command as a module submits it, apart from its payload.
+ *
+ * Fields are only ever appended, so that the struct can grow without moving
+ * the ones already here.
+ */
+typedef struct phalanx_command_decl {
+    /** @brief The command's path, such as "/a". */
+    const char* path;
+} phalanx_command_decl;
+
+/**
  * @brief The command surface an observer works through while it runs.
  *
- * Opaque, so that it can gain entries without changing the observer
- * signature. Valid only during the observer's call.
+ * Only the framework creates it: an observer receives it by pointer and never
+ * relies on its size, so that fields can be appended without changing the
+ * observer signature. Everything it points to is owned by the framework,
+ * read-only, and valid only during the observer's call; an observer that needs
+ * the data later copies it. Writing through it, for example by casting away
+ * const, breaks this contract: every observer of a command reads the same
+ * bytes.
  */
-typedef struct phalanx_command_surface phalanx_command_surface;
+typedef struct phalanx_command_surface {
+    /** @brief The command's payload, exactly as it was submitted. Never null. */
+    const phalanx_payload* payload;
+} phalanx_command_surface;
 
 /**
  * @brief An observer's function, run when a command is sent to its path or
@@ -152,11 +196,18 @@ typedef struct phalanx_module_surface {
     void (*register_observer)(void* module, const phalanx_observer_decl* observer);
     /**
      * @brief Submits a command. Never blocks.
+     *
+     * The framework copies the command and its payload before returning, so
+     * the caller's buffers need stay valid only during the call, and the
+     * caller still owns them.
      * @param module The surface's own module handle.
-     * @param path The command's path, such as "/a".
+     * @param command The command. Refused if null.
+     * @param payload The command's payload, or null for an empty payload with
+     * no format. Refused if its data is null and its size is not 0.
      * @return Whether the command was accepted.
      */
-    phalanx_submit_result (*submit)(void* module, const char* path);
+    phalanx_submit_result (*submit)(void* module, const phalanx_command_decl* command,
+                                    const phalanx_payload* payload);
 } phalanx_module_surface;
 
 #ifdef __cplusplus

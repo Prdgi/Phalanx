@@ -1,9 +1,12 @@
+#include <phalanx/command.hpp>
 #include <phalanx/instance.hpp>
 #include <phalanx/module.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <array>
 #include <atomic>
+#include <cstddef>
 #include <deque>
 #include <string>
 #include <vector>
@@ -54,6 +57,24 @@ struct recording_module {
     // A Handle observer, labelled with its path.
     void observe(phalanx::module_surface surface, const char* path) {
         observe(surface, path, PHALANX_STAGE_HANDLE, path);
+    }
+};
+
+// A module whose Handle observer keeps a copy of the payload and format it
+// reads, since the view it is given lasts only for the call.
+struct reading_module {
+    std::vector<std::byte> payload;
+    std::string format;
+
+    static void read(const phalanx_command_surface* command, void* self) {
+        const phalanx::command_surface surface{*command};
+        auto& module = *static_cast<reading_module*>(self);
+        module.payload.assign(surface.payload().begin(), surface.payload().end());
+        module.format = surface.format();
+    }
+
+    void start(phalanx::module_surface surface, const char* path) {
+        surface.observe({path, PHALANX_STAGE_HANDLE, &read, this, nullptr, nullptr, nullptr});
     }
 };
 
@@ -228,6 +249,32 @@ SCENARIO("an observer declared to run after another runs later") {
             instance.stop();
 
             THEN("B runs before A") { REQUIRE(module.order == std::vector<std::string>{"B", "A"}); }
+        }
+    }
+}
+
+SCENARIO("an observer reads the payload and its format tag unchanged") {
+    GIVEN("an instance with a module whose Handle observer reads the command on /a") {
+        phalanx::instance instance;
+        reading_module module;
+        const auto surface = connect(instance);
+        module.start(surface, "/a");
+
+        WHEN("a command for /a is submitted with binary bytes and a format tag") {
+            // A 0 byte and a byte above 0x7f, so nothing treats it as text.
+            const std::array submitted{std::byte{0x01}, std::byte{0x00}, std::byte{0xff},
+                                       std::byte{0x7f}};
+            REQUIRE(surface.submit("/a", submitted, "application/octet-stream") ==
+                    phalanx::submit_result::accepted);
+            instance.stop();
+
+            THEN("the observer sees exactly those bytes") {
+                REQUIRE(module.payload ==
+                        std::vector<std::byte>(submitted.begin(), submitted.end()));
+            }
+            THEN("the observer sees the format tag") {
+                REQUIRE(module.format == "application/octet-stream");
+            }
         }
     }
 }

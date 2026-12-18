@@ -12,6 +12,7 @@ target_compile_features(phalanx-sdk INTERFACE cxx_std_20)
 
 if(PHALANX_BUILD_TESTS)
     phalanx_add_test_suite(sdk KIND unit
-        SOURCES tests/unit/module_info_test.cpp tests/unit/boundary_c_test.c
+        SOURCES tests/unit/module_info_test.cpp tests/unit/command_test.cpp
+            tests/unit/boundary_c_test.c
         LINK phalanx::sdk)
 endif()

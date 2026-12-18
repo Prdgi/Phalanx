@@ -1,0 +1,66 @@
+#include <phalanx/command.hpp>
+#include <phalanx/module.hpp>
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <array>
+#include <cstddef>
+#include <string>
+#include <string_view>
+
+extern "C" int phalanx_sdk_command_surface_works_in_c(void);
+
+TEST_CASE("command_surface views the payload's bytes", "[command]") {
+    const std::array bytes{std::byte{0x00}, std::byte{0xff}};
+    const phalanx_payload payload{bytes.data(), bytes.size(), "application/octet-stream"};
+    const phalanx_command_surface c_surface{&payload};
+
+    const auto viewed = phalanx::command_surface{c_surface}.payload();
+
+    REQUIRE(viewed.data() == bytes.data());
+    REQUIRE(viewed.size() == 2);
+}
+
+TEST_CASE("command_surface views the payload's format", "[command]") {
+    const phalanx_payload payload{"", 0, "application/json"};
+    const phalanx_command_surface c_surface{&payload};
+
+    REQUIRE(phalanx::command_surface{c_surface}.format() == "application/json");
+}
+
+TEST_CASE("a C observer reads the payload through the command surface", "[boundary]") {
+    REQUIRE(phalanx_sdk_command_surface_works_in_c() == 1);
+}
+
+namespace {
+
+// A stub module surface that keeps what the wrapper submits. The declarations
+// it is handed last only for the call, so it copies them.
+struct submit_stub {
+    std::string path;
+    phalanx_payload payload{};
+    phalanx_module_surface table{this, nullptr, &keep};
+
+    static phalanx_submit_result keep(void* self, const phalanx_command_decl* command,
+                                      const phalanx_payload* payload) {
+        auto& stub = *static_cast<submit_stub*>(self);
+        stub.path = command->path;
+        stub.payload = *payload;
+        return PHALANX_SUBMIT_ACCEPTED;
+    }
+};
+
+} // namespace
+
+TEST_CASE("module_surface submits the payload and format through the C surface", "[module]") {
+    submit_stub stub;
+    const std::array bytes{std::byte{0x01}, std::byte{0x02}, std::byte{0x03}};
+
+    REQUIRE(phalanx::module_surface{stub.table}.submit("/a", bytes, "text/plain") ==
+            phalanx::submit_result::accepted);
+
+    REQUIRE(stub.path == "/a");
+    REQUIRE(stub.payload.data == bytes.data());
+    REQUIRE(stub.payload.size == 3);
+    REQUIRE(std::string_view{stub.payload.format} == "text/plain");
+}

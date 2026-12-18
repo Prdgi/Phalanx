@@ -1,3 +1,4 @@
+#include <phalanx/command.hpp>
 #include <phalanx/instance.hpp>
 #include <phalanx/module.hpp>
 
@@ -6,6 +7,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <deque>
 #include <string>
 #include <vector>
@@ -62,6 +64,38 @@ struct recorder {
         return declared;
     }
 };
+
+// Keeps a copy of the payload and format each observer reads, in the order
+// they ran, since the view an observer gets lasts only for its call.
+struct reader {
+    struct read {
+        std::vector<std::byte> payload;
+        std::string format;
+        bool payload_non_null;
+    };
+
+    std::vector<read> reads;
+
+    static void keep(const phalanx_command_surface* command, void* self) {
+        const phalanx::command_surface surface{*command};
+        const auto bytes = surface.payload();
+        static_cast<reader*>(self)->reads.push_back({{bytes.begin(), bytes.end()},
+                                                     std::string{surface.format()},
+                                                     command->payload->data != nullptr});
+    }
+
+    phalanx_observer_decl on(const char* path, phalanx_stage stage = PHALANX_STAGE_HANDLE) {
+        return {path, stage, &keep, this, nullptr, nullptr, nullptr};
+    }
+};
+
+std::vector<std::byte> bytes_of(std::string_view text) {
+    std::vector<std::byte> bytes;
+    for (const char letter : text) {
+        bytes.push_back(static_cast<std::byte>(letter));
+    }
+    return bytes;
+}
 
 struct staged {
     phalanx_stage stage;
@@ -578,4 +612,58 @@ TEST_CASE("names are copied when an observer registers", "[instance]") {
     instance.stop();
 
     REQUIRE(recording.order == std::vector<std::string>{"A", "B", "E", "D"});
+}
+
+TEST_CASE("an observer reads the payload and format its command was submitted with", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/a"));
+    const auto submitted = bytes_of("{\"say\":\"hi\"}");
+
+    REQUIRE(surface.submit("/a", submitted, "application/json") ==
+            phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].payload == submitted);
+    REQUIRE(observed.reads[0].format == "application/json");
+}
+
+TEST_CASE("every observer of a command, in every stage, reads the same payload", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/a", PHALANX_STAGE_GATE));
+    surface.observe(observed.on("/", PHALANX_STAGE_HANDLE));
+    surface.observe(observed.on("/a", PHALANX_STAGE_CONCLUDE));
+    const auto submitted = bytes_of("payload");
+
+    REQUIRE(surface.submit("/a", submitted, "text/plain") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 3);
+    for (const auto& read : observed.reads) {
+        REQUIRE(read.payload == submitted);
+        REQUIRE(read.format == "text/plain");
+    }
+}
+
+TEST_CASE("each command's observers read that command's own payload", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/"));
+
+    REQUIRE(surface.submit("/a", bytes_of("first"), "text/plain") ==
+            phalanx::submit_result::accepted);
+    REQUIRE(surface.submit("/b", bytes_of("second"), "application/json") ==
+            phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 2);
+    REQUIRE(observed.reads[0].payload == bytes_of("first"));
+    REQUIRE(observed.reads[0].format == "text/plain");
+    REQUIRE(observed.reads[1].payload == bytes_of("second"));
+    REQUIRE(observed.reads[1].format == "application/json");
 }
