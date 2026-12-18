@@ -58,7 +58,8 @@ struct recording_module {
                  const char* run_after = nullptr) {
         auto& entry = observers.emplace_back(observed{this, path, label});
         const char* const name = entry.label.c_str();
-        surface.observe({entry.path.c_str(), stage, &record, &entry, name, run_before, run_after});
+        REQUIRE(surface.observe({entry.path.c_str(), stage, &record, &entry, name, run_before,
+                                 run_after}) == phalanx::register_result::accepted);
     }
 
     // A Handle observer, labelled with its path.
@@ -81,7 +82,8 @@ struct reading_module {
     }
 
     void start(phalanx::module_surface surface, const char* path) {
-        surface.observe({path, PHALANX_STAGE_HANDLE, &read, this, nullptr, nullptr, nullptr});
+        REQUIRE(surface.observe({path, PHALANX_STAGE_HANDLE, &read, this, nullptr, nullptr,
+                                 nullptr}) == phalanx::register_result::accepted);
     }
 };
 

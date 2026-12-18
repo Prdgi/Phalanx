@@ -132,6 +132,13 @@ phalanx::module_surface connect(phalanx::instance& instance, const char* name = 
     return phalanx::module_surface{*connection.surface};
 }
 
+// Registers an observer the test relies on, and stops the test at once if the
+// framework refuses it, since a refused observer never runs.
+void require_registered(phalanx::module_surface surface, const phalanx_observer_decl& observer) {
+    CAPTURE(observer.path);
+    REQUIRE(surface.observe(observer) == phalanx::register_result::accepted);
+}
+
 } // namespace
 
 TEST_CASE("connect refuses a module that fails the connect checks", "[instance]") {
@@ -148,7 +155,7 @@ TEST_CASE("a submitted command runs the observer on its path once", "[instance]"
     phalanx::instance instance;
     counter observed;
     const auto surface = connect(instance);
-    surface.observe(observed.on("/a"));
+    require_registered(surface, observed.on("/a"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -161,7 +168,7 @@ TEST_CASE("an observer on another path does not run", "[instance]") {
     phalanx::instance instance;
     counter observed;
     const auto surface = connect(instance);
-    surface.observe(observed.on("/b"));
+    require_registered(surface, observed.on("/b"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -173,7 +180,7 @@ TEST_CASE("stop finishes every command already accepted", "[instance]") {
     phalanx::instance instance;
     counter observed;
     const auto surface = connect(instance);
-    surface.observe(observed.on("/a"));
+    require_registered(surface, observed.on("/a"));
 
     for (int i = 0; i < 100; ++i) {
         REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
@@ -202,7 +209,7 @@ TEST_CASE("an observer on the root path runs for every command", "[instance]") {
     phalanx::instance instance;
     counter observed;
     const auto surface = connect(instance);
-    surface.observe(observed.on("/"));
+    require_registered(surface, observed.on("/"));
 
     REQUIRE(surface.submit("/") == phalanx::submit_result::accepted);
     REQUIRE(surface.submit("/chat") == phalanx::submit_result::accepted);
@@ -216,7 +223,7 @@ TEST_CASE("an observer runs for a command sent below its path", "[instance]") {
     phalanx::instance instance;
     counter observed;
     const auto surface = connect(instance);
-    surface.observe(observed.on("/chat"));
+    require_registered(surface, observed.on("/chat"));
 
     REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
     instance.stop();
@@ -228,7 +235,7 @@ TEST_CASE("an observer does not run for a command sent above its path", "[instan
     phalanx::instance instance;
     counter observed;
     const auto surface = connect(instance);
-    surface.observe(observed.on("/chat/say"));
+    require_registered(surface, observed.on("/chat/say"));
 
     REQUIRE(surface.submit("/chat") == phalanx::submit_result::accepted);
     instance.stop();
@@ -249,7 +256,7 @@ TEST_CASE("an observer does not run for a path that only starts with the same te
     phalanx::instance instance;
     counter observed;
     const auto surface = connect(instance);
-    surface.observe(observed.on(observed_path));
+    require_registered(surface, observed.on(observed_path));
 
     REQUIRE(surface.submit(submitted) == phalanx::submit_result::accepted);
     instance.stop();
@@ -262,8 +269,8 @@ TEST_CASE("observers on a path and a path below it each run once", "[instance]")
     counter parent;
     counter child;
     const auto surface = connect(instance);
-    surface.observe(parent.on("/chat"));
-    surface.observe(child.on("/chat/say"));
+    require_registered(surface, parent.on("/chat"));
+    require_registered(surface, child.on("/chat/say"));
 
     REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
     instance.stop();
@@ -282,7 +289,7 @@ TEST_CASE("observers on shorter paths run first, whatever order they registered 
     phalanx::instance instance;
     const auto surface = connect(instance);
     for (const auto* path : registered) {
-        surface.observe(recording.on(path));
+        require_registered(surface, recording.on(path));
     }
 
     REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
@@ -304,7 +311,7 @@ TEST_CASE("observers run in stage order, whatever order they registered in", "[i
     phalanx::instance instance;
     const auto surface = connect(instance);
     for (const auto& [stage, label] : registered) {
-        surface.observe(recording.on("/a", stage, label));
+        require_registered(surface, recording.on("/a", stage, label));
     }
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
@@ -317,9 +324,9 @@ TEST_CASE("an earlier stage runs first even on a deeper path", "[instance]") {
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/chat", PHALANX_STAGE_HANDLE, "Handle /chat"));
-    surface.observe(recording.on("/", PHALANX_STAGE_HANDLE, "Handle /"));
-    surface.observe(recording.on("/chat/say", PHALANX_STAGE_GATE, "Gate /chat/say"));
+    require_registered(surface, recording.on("/chat", PHALANX_STAGE_HANDLE, "Handle /chat"));
+    require_registered(surface, recording.on("/", PHALANX_STAGE_HANDLE, "Handle /"));
+    require_registered(surface, recording.on("/chat/say", PHALANX_STAGE_GATE, "Gate /chat/say"));
 
     REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
     instance.stop();
@@ -332,10 +339,11 @@ TEST_CASE("within each stage, shorter paths still run first", "[instance]") {
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/chat/say", PHALANX_STAGE_CONCLUDE, "Conclude /chat/say"));
-    surface.observe(recording.on("/chat/say", PHALANX_STAGE_GATE, "Gate /chat/say"));
-    surface.observe(recording.on("/", PHALANX_STAGE_CONCLUDE, "Conclude /"));
-    surface.observe(recording.on("/chat", PHALANX_STAGE_GATE, "Gate /chat"));
+    require_registered(surface,
+                       recording.on("/chat/say", PHALANX_STAGE_CONCLUDE, "Conclude /chat/say"));
+    require_registered(surface, recording.on("/chat/say", PHALANX_STAGE_GATE, "Gate /chat/say"));
+    require_registered(surface, recording.on("/", PHALANX_STAGE_CONCLUDE, "Conclude /"));
+    require_registered(surface, recording.on("/chat", PHALANX_STAGE_GATE, "Gate /chat"));
 
     REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
     instance.stop();
@@ -348,9 +356,9 @@ TEST_CASE("stages with no matching observer are passed over", "[instance]") {
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/a", PHALANX_STAGE_CONCLUDE, "Conclude /a"));
-    surface.observe(recording.on("/other", PHALANX_STAGE_GATE, "Gate /other"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_PREPARE, "Prepare /a"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_CONCLUDE, "Conclude /a"));
+    require_registered(surface, recording.on("/other", PHALANX_STAGE_GATE, "Gate /other"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_PREPARE, "Prepare /a"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -362,9 +370,9 @@ TEST_CASE("an observer declared to run before another on its path runs first", "
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "C"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "C"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -377,9 +385,9 @@ TEST_CASE("an observer declared to run after another on its path runs later", "[
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", nullptr, "C"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "C"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "A", nullptr, "C"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "C"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -391,10 +399,10 @@ TEST_CASE("conflicting declarations never drop or repeat an observer", "[instanc
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B", "A"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "C", nullptr, "A"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "D"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "B", "A"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "C", nullptr, "A"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "D"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -408,9 +416,9 @@ TEST_CASE("an observer waiting on a conflict still runs after it", "[instance]")
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "C", nullptr, "A"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B", "A"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "C", nullptr, "A"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "B", "A"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -424,10 +432,10 @@ TEST_CASE("a conflict waiting on another conflict runs after it", "[instance]") 
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "P", "Q", "Y"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "Q", "P"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "X", "Y"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "Y", "X"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "P", "Q", "Y"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "Q", "P"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "X", "Y"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "Y", "X"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -441,10 +449,10 @@ TEST_CASE("a conflict that waits on another, through others, runs after it", "[i
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B", "A"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "W", "A", "X"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "X", nullptr, "W"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "B", "A"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "W", "A", "X"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "X", nullptr, "W"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -458,9 +466,9 @@ TEST_CASE("declarations chain, whatever order the observers registered in", "[in
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "C"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B", "C"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "C"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "B", "C"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -472,9 +480,9 @@ TEST_CASE("an observer may declare both what it runs before and after", "[instan
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "C", "B", "A"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "C", "B", "A"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "A"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -487,9 +495,9 @@ TEST_CASE("a declaration naming no observer has no effect", "[instance]") {
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.unnamed("first"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", missing, missing));
-    surface.observe(recording.unnamed("last"));
+    require_registered(surface, recording.unnamed("first"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "A", missing, missing));
+    require_registered(surface, recording.unnamed("last"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -501,11 +509,11 @@ TEST_CASE("an observer named \"\" has no name", "[instance]") {
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "Z", nullptr, ""));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "Z", nullptr, ""));
     auto empty = recording.on("/a", PHALANX_STAGE_HANDLE, "Y");
     empty.observer_name = "";
-    surface.observe(empty);
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "X", ""));
+    require_registered(surface, empty);
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "X", ""));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -517,8 +525,8 @@ TEST_CASE("a name with ':' names no observer", "[instance]") {
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "example:B"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "example:B"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "example:B"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "A", "example:B"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -530,8 +538,8 @@ TEST_CASE("a declaration never applies to its own observer", "[instance]") {
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "A"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "A", "A"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -543,11 +551,12 @@ TEST_CASE("a declaration applies to every observer of the module with that name"
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "after both", nullptr, "check"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "check"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "check"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "before both", "check"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "last"));
+    require_registered(surface,
+                       recording.on("/a", PHALANX_STAGE_HANDLE, "after both", nullptr, "check"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "check"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "check"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "before both", "check"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "last"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -560,8 +569,9 @@ TEST_CASE("an observer sharing a name follows the others with that name", "[inst
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "check", nullptr, "check"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "check"));
+    require_registered(surface,
+                       recording.on("/a", PHALANX_STAGE_HANDLE, "check", nullptr, "check"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "check"));
     recording.observers.back().label = "second check";
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
@@ -574,8 +584,8 @@ TEST_CASE("a declaration never reorders observers on different paths", "[instanc
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/chat/say", PHALANX_STAGE_HANDLE, "A", "B"));
-    surface.observe(recording.on("/chat", PHALANX_STAGE_HANDLE, "B"));
+    require_registered(surface, recording.on("/chat/say", PHALANX_STAGE_HANDLE, "A", "B"));
+    require_registered(surface, recording.on("/chat", PHALANX_STAGE_HANDLE, "B"));
 
     REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
     instance.stop();
@@ -587,9 +597,9 @@ TEST_CASE("a declaration never reorders observers in different stages", "[instan
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "G"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
-    surface.observe(recording.on("/a", PHALANX_STAGE_GATE, "G"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "A", "G"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_GATE, "G"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -602,8 +612,8 @@ TEST_CASE("a name refers only to observers of the declaring module", "[instance]
     phalanx::instance instance;
     const auto other = connect(instance, "other");
     const auto declaring = connect(instance, "declaring");
-    other.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
-    declaring.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
+    require_registered(other, recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+    require_registered(declaring, recording.on("/a", PHALANX_STAGE_HANDLE, "A", "B"));
 
     REQUIRE(declaring.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -616,17 +626,17 @@ TEST_CASE("names are copied when an observer registers", "[instance]") {
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "B", nullptr, long_name));
-    surface.observe(recording.on("/a", PHALANX_STAGE_HANDLE, "D"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "B", nullptr, long_name));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "D"));
     {
         std::string name{long_name};
         std::string before{"D"};
         auto named = recording.on("/a", PHALANX_STAGE_HANDLE, "A");
         named.observer_name = name.c_str();
-        surface.observe(named);
+        require_registered(surface, named);
         auto declaring = recording.on("/a", PHALANX_STAGE_HANDLE, "E");
         declaring.run_before = before.c_str();
-        surface.observe(declaring);
+        require_registered(surface, declaring);
         name.assign(name.size(), 'x');
         before.assign(before.size(), 'x');
     }
@@ -641,7 +651,7 @@ TEST_CASE("an observer reads the payload and format its command was submitted wi
     phalanx::instance instance;
     reader observed;
     const auto surface = connect(instance);
-    surface.observe(observed.on("/a"));
+    require_registered(surface, observed.on("/a"));
     const auto submitted = bytes_of("{\"say\":\"hi\"}");
 
     REQUIRE(surface.submit("/a", submitted, "application/json") ==
@@ -657,9 +667,9 @@ TEST_CASE("every observer of a command, in every stage, reads the same payload",
     phalanx::instance instance;
     reader observed;
     const auto surface = connect(instance);
-    surface.observe(observed.on("/a", PHALANX_STAGE_GATE));
-    surface.observe(observed.on("/", PHALANX_STAGE_HANDLE));
-    surface.observe(observed.on("/a", PHALANX_STAGE_CONCLUDE));
+    require_registered(surface, observed.on("/a", PHALANX_STAGE_GATE));
+    require_registered(surface, observed.on("/", PHALANX_STAGE_HANDLE));
+    require_registered(surface, observed.on("/a", PHALANX_STAGE_CONCLUDE));
     const auto submitted = bytes_of("payload");
 
     REQUIRE(surface.submit("/a", submitted, "text/plain") == phalanx::submit_result::accepted);
@@ -676,7 +686,7 @@ TEST_CASE("each command's observers read that command's own payload", "[instance
     phalanx::instance instance;
     reader observed;
     const auto surface = connect(instance);
-    surface.observe(observed.on("/"));
+    require_registered(surface, observed.on("/"));
 
     REQUIRE(surface.submit("/a", bytes_of("first"), "text/plain") ==
             phalanx::submit_result::accepted);
@@ -695,7 +705,7 @@ TEST_CASE("a null payload at the C surface is an empty payload with no format", 
     phalanx::instance instance;
     reader observed;
     const auto& c_surface = connect_c(instance);
-    phalanx::module_surface{c_surface}.observe(observed.on("/a"));
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
     const phalanx_command_decl command{"/a"};
 
     REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
@@ -711,7 +721,7 @@ TEST_CASE("a command submitted with only a path has an empty payload and no form
     phalanx::instance instance;
     reader observed;
     const auto surface = connect(instance);
-    surface.observe(observed.on("/a"));
+    require_registered(surface, observed.on("/a"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -726,7 +736,7 @@ TEST_CASE("a null format reads as no format", "[instance]") {
     phalanx::instance instance;
     reader observed;
     const auto& c_surface = connect_c(instance);
-    phalanx::module_surface{c_surface}.observe(observed.on("/a"));
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
     const phalanx_command_decl command{"/a"};
     const phalanx_payload payload{"x", 1, nullptr};
 
@@ -742,7 +752,7 @@ TEST_CASE("a null command is refused", "[instance]") {
     phalanx::instance instance;
     counter observed;
     const auto& c_surface = connect_c(instance);
-    phalanx::module_surface{c_surface}.observe(observed.on("/"));
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/"));
 
     REQUIRE(c_surface.submit(c_surface.module, nullptr, nullptr) == PHALANX_SUBMIT_REFUSED);
     instance.stop();
@@ -754,7 +764,7 @@ TEST_CASE("a payload with null data and a size is refused", "[instance]") {
     phalanx::instance instance;
     counter observed;
     const auto& c_surface = connect_c(instance);
-    phalanx::module_surface{c_surface}.observe(observed.on("/a"));
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
     const phalanx_command_decl command{"/a"};
     const phalanx_payload payload{nullptr, 4, "text/plain"};
 
@@ -768,7 +778,7 @@ TEST_CASE("a stopped instance refuses a command with a payload", "[instance]") {
     phalanx::instance instance;
     reader observed;
     const auto surface = connect(instance);
-    surface.observe(observed.on("/a"));
+    require_registered(surface, observed.on("/a"));
     instance.stop();
 
     REQUIRE(surface.submit("/a", bytes_of("late"), "text/plain") ==
@@ -796,8 +806,9 @@ TEST_CASE("the framework copies the payload, so the submitter may free its buffe
     gate held;
     reader observed;
     const auto surface = connect(instance);
-    surface.observe({"/hold", PHALANX_STAGE_HANDLE, &gate::wait, &held, nullptr, nullptr, nullptr});
-    surface.observe(observed.on("/a"));
+    require_registered(
+        surface, {"/hold", PHALANX_STAGE_HANDLE, &gate::wait, &held, nullptr, nullptr, nullptr});
+    require_registered(surface, observed.on("/a"));
     REQUIRE(surface.submit("/hold") == phalanx::submit_result::accepted);
 
     auto buffer = std::make_unique<std::string>("original");
@@ -819,7 +830,7 @@ TEST_CASE("a format of \"\" reads as no format, whatever the payload", "[instanc
     phalanx::instance instance;
     reader observed;
     const auto surface = connect(instance);
-    surface.observe(observed.on("/a"));
+    require_registered(surface, observed.on("/a"));
 
     REQUIRE(surface.submit("/a", bytes_of("data"), "") == phalanx::submit_result::accepted);
     instance.stop();
@@ -834,7 +845,7 @@ TEST_CASE("a command to a malformed path is refused", "[instance]") {
     phalanx::instance instance;
     counter observed;
     const auto surface = connect(instance);
-    surface.observe(observed.on("/"));
+    require_registered(surface, observed.on("/"));
 
     REQUIRE(surface.submit(path) == phalanx::submit_result::refused);
     instance.stop();
@@ -846,7 +857,7 @@ TEST_CASE("a command with a null path is refused", "[instance]") {
     phalanx::instance instance;
     counter observed;
     const auto& c_surface = connect_c(instance);
-    phalanx::module_surface{c_surface}.observe(observed.on("/"));
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/"));
     const phalanx_command_decl command{nullptr};
 
     REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_REFUSED);
@@ -859,7 +870,7 @@ TEST_CASE("a well-formed path is accepted byte for byte", "[instance]") {
     phalanx::instance instance;
     counter observed;
     const auto surface = connect(instance);
-    surface.observe(observed.on("/chat"));
+    require_registered(surface, observed.on("/chat"));
 
     for (const char* const path : {"/", "/a", "/Chat", "/a-b_c.d~e", "/chat/.."}) {
         REQUIRE(surface.submit(path) == phalanx::submit_result::accepted);
@@ -902,7 +913,7 @@ TEST_CASE("an observer with a null declaration is refused", "[instance]") {
     phalanx::instance instance;
     counter observed;
     const auto& c_surface = connect_c(instance);
-    phalanx::module_surface{c_surface}.observe(observed.on("/a"));
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
 
     REQUIRE(c_surface.register_observer(c_surface.module, nullptr) == PHALANX_REGISTER_REFUSED);
     REQUIRE(phalanx::module_surface{c_surface}.submit("/a") == phalanx::submit_result::accepted);
@@ -916,7 +927,7 @@ TEST_CASE("an observer with a null function is refused", "[instance]") {
     counter observed;
     counter refused;
     const auto surface = connect(instance);
-    surface.observe(observed.on("/a"));
+    require_registered(surface, observed.on("/a"));
     auto declared = refused.on("/a");
     declared.run = nullptr;
 
