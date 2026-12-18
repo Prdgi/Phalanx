@@ -99,10 +99,11 @@ bool well_formed(const phalanx_command_decl* command, const phalanx_payload* pay
            (payload == nullptr || payload->data != nullptr || payload->size == 0);
 }
 
-// A registration declares an observer at a valid path. The declaration is
-// checked before it is read, so a null one is never dereferenced.
+// A registration declares an observer at a valid path with a function to run.
+// The declaration is checked before it is read, so a null one is never
+// dereferenced, and the worker never calls a null function.
 bool well_formed(const phalanx_observer_decl* observer) noexcept {
-    return observer != nullptr && valid_path(observer->path);
+    return observer != nullptr && observer->run != nullptr && valid_path(observer->path);
 }
 
 // Null and "" both mean no name.

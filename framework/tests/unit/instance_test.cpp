@@ -906,6 +906,23 @@ TEST_CASE("an observer with a null declaration is refused", "[instance]") {
     REQUIRE(observed.runs == 1);
 }
 
+TEST_CASE("an observer with a null function is refused", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    counter refused;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/a"));
+    auto declared = refused.on("/a");
+    declared.run = nullptr;
+
+    REQUIRE(surface.observe(declared) == phalanx::register_result::refused);
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.runs == 1);
+    REQUIRE(refused.runs == 0);
+}
+
 TEST_CASE("an observer on a well-formed path is accepted", "[instance]") {
     const char* const path = GENERATE("/", "/a", "/chat/..", "/a-b_c.d~e");
     phalanx::instance instance;

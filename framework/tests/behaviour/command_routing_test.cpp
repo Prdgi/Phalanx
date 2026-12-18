@@ -359,3 +359,32 @@ SCENARIO("registering a null observer declaration is refused") {
         }
     }
 }
+
+SCENARIO("an observer with a null function is refused and nothing is called") {
+    GIVEN("an instance with a module whose Handle observer is on /a") {
+        phalanx::instance instance;
+        counting_module module;
+        counting_module refused_module;
+        const auto surface = connect(instance);
+        module.start(surface, "/a");
+
+        WHEN("the module registers an observer on /a with a null function") {
+            const auto result = surface.observe(
+                {"/a", PHALANX_STAGE_HANDLE, nullptr, &refused_module, nullptr, nullptr, nullptr});
+
+            THEN("registering returns refused") {
+                REQUIRE(result == phalanx::register_result::refused);
+            }
+
+            AND_WHEN("a command for /a is submitted") {
+                REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+                instance.stop();
+
+                THEN("the command is processed and nothing reaches the refused observer") {
+                    REQUIRE(module.runs == 1);
+                    REQUIRE(refused_module.runs == 0);
+                }
+            }
+        }
+    }
+}
