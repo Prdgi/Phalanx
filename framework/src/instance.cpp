@@ -66,6 +66,12 @@ struct queued_command {
     std::string format;
 };
 
+// A submission names a command, and a payload with bytes says where they are.
+bool well_formed(const phalanx_command_decl* command, const phalanx_payload* payload) noexcept {
+    return command != nullptr &&
+           (payload == nullptr || payload->data != nullptr || payload->size == 0);
+}
+
 // Null and "" both mean no name.
 std::string name_or_empty(const char* name) { return name == nullptr ? std::string{} : name; }
 
@@ -285,6 +291,9 @@ name_id instance::state::intern(module_record& module, std::string name) {
 // https://github.com/Prdgi/Phalanx_test_claude_2/issues/53 refuses instead.
 phalanx_submit_result instance::state::submit(void* module, const phalanx_command_decl* command,
                                               const phalanx_payload* payload) noexcept {
+    if (!well_formed(command, payload)) {
+        return PHALANX_SUBMIT_REFUSED;
+    }
     queued_command queued{command->path, {}, {}};
     if (payload != nullptr) {
         queued.payload.assign(static_cast<const char*>(payload->data), payload->size);

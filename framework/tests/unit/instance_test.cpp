@@ -722,3 +722,41 @@ TEST_CASE("a null format reads as no format", "[instance]") {
     REQUIRE(observed.reads[0].payload == bytes_of("x"));
     REQUIRE(observed.reads[0].format.empty());
 }
+
+TEST_CASE("a null command is refused", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    phalanx::module_surface{c_surface}.observe(observed.on("/"));
+
+    REQUIRE(c_surface.submit(c_surface.module, nullptr, nullptr) == PHALANX_SUBMIT_REFUSED);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
+TEST_CASE("a payload with null data and a size is refused", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    phalanx::module_surface{c_surface}.observe(observed.on("/a"));
+    const phalanx_command_decl command{"/a"};
+    const phalanx_payload payload{nullptr, 4, "text/plain"};
+
+    REQUIRE(c_surface.submit(c_surface.module, &command, &payload) == PHALANX_SUBMIT_REFUSED);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
+TEST_CASE("a stopped instance refuses a command with a payload", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/a"));
+    instance.stop();
+
+    REQUIRE(surface.submit("/a", bytes_of("late"), "text/plain") ==
+            phalanx::submit_result::refused);
+    REQUIRE(observed.reads.empty());
+}
