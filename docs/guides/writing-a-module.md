@@ -51,6 +51,44 @@ A C module fills a `phalanx_command_decl` and a `phalanx_payload` and passes bot
 
 `submit` refuses a command whose path is malformed. A path starts with `/` and names each level below it with letters, digits, `-`, `.`, `_` or `~`, so `/chat/say` is accepted but `chat`, `/chat/` and `/chat say` are refused; `phalanx_command_decl::path` in `boundary.h` has the full rule.
 
+## Declaring an observer
+
+A module declares an observer by filling a `phalanx_observer_decl` and passing it to `module_surface::observe`, or, in C, to the module surface's `register_observer`. The framework copies the declaration and its strings, so they need stay valid only during the call. Its fields are:
+
+- `path`: the path the observer applies to, valid by the same rule as a command's path. The observer also applies to every path below it, so `/chat` covers `/chat/say` but not `/chatroom`, and `/` covers every path.
+- `stage`: the stage the observer runs in: `PHALANX_STAGE_GATE`, `PHALANX_STAGE_PREPARE`, `PHALANX_STAGE_HANDLE` or `PHALANX_STAGE_CONCLUDE`.
+- `run`: the function to run. It runs on the instance's worker thread, not on the thread that submitted the command.
+- `user_data`: passed back unchanged to `run`. What it points to must outlive the instance.
+- `observer_name`: the observer's name, or null or `""` for none. It is unique within the module, and never contains `:`, which is reserved for naming another module's observers.
+- `run_before` and `run_after`: the name of another observer of the same module that this one runs before or after, or null or `""` for none. A declaration applies only to observers on the same path in the same stage, and naming no such observer has no effect.
+
+For each command, the observers it reaches run in this order:
+
+1. Stage by stage: every Gate observer runs before any Prepare observer, and so on to Conclude.
+2. Within a stage, observers on shorter paths first, so an observer on `/chat` runs before one on `/chat/say`.
+3. On one path in one stage, in the order the `run_before` and `run_after` declarations give, and otherwise in the order the observers registered.
+
+Stage order outranks path depth, and a declaration never reorders observers in different stages or on different paths. When declarations conflict, no observer is dropped or run twice; `phalanx_observer_decl::path` in `boundary.h` has the full rule.
+
+The example names every field, because GCC's `-Wextra` warns about any left out of a designated initializer:
+
+```cpp
+// "log" registers first but declares run_after, so "store" runs before it.
+surface.observe({.path = "/chat", .stage = PHALANX_STAGE_HANDLE, .run = log_chat,
+                 .user_data = nullptr, .observer_name = "log", .run_before = nullptr,
+                 .run_after = "store"});
+surface.observe({.path = "/chat", .stage = PHALANX_STAGE_HANDLE, .run = store_chat,
+                 .user_data = nullptr, .observer_name = "store", .run_before = nullptr,
+                 .run_after = nullptr});
+surface.observe({.path = "/chat/say", .stage = PHALANX_STAGE_GATE, .run = check_say,
+                 .user_data = nullptr, .observer_name = "check", .run_before = nullptr,
+                 .run_after = nullptr});
+```
+
+A command sent to `/chat/say` runs `check` (Gate), then `store`, then `log` (both Handle).
+
+`observe` returns `register_result::refused`, and `register_observer` returns `PHALANX_REGISTER_REFUSED`, when the observer's function is null, its path is not valid, or its stage is not one of the four. From C, a null declaration is refused too. A refused observer never runs.
+
 ## Building
 
 Inside the framework build, add the folder name to `PHALANX_MODULES`:
