@@ -120,9 +120,12 @@ std::optional<phalanx_stage> declared_stage(const phalanx_observer_decl& observe
     using raw_stage = std::underlying_type_t<phalanx_stage>;
     raw_stage raw{};
     std::memcpy(&raw, &observer.stage, sizeof raw);
-    const auto* const found = std::ranges::find(
-        stage_order, raw, [](phalanx_stage stage) { return static_cast<raw_stage>(stage); });
-    return found == stage_order.end() ? std::nullopt : std::optional{*found};
+    for (const auto stage : stage_order) {
+        if (static_cast<raw_stage>(stage) == raw) {
+            return stage;
+        }
+    }
+    return std::nullopt;
 }
 
 // Null and "" both mean no name.

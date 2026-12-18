@@ -938,6 +938,8 @@ TEST_CASE("an observer on a well-formed path is accepted", "[instance]") {
 }
 
 TEST_CASE("an observer in a stage outside phalanx_stage is refused and never runs", "[instance]") {
+    // Just outside the stages on either side, and the extremes, written from the
+    // stages themselves so they stay outside if the stages change.
     const int stage =
         GENERATE(PHALANX_STAGE_CONCLUDE + 1, PHALANX_STAGE_CONCLUDE + 2, PHALANX_STAGE_GATE - 1,
                  std::numeric_limits<int>::max(), std::numeric_limits<int>::min());
