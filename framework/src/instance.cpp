@@ -4,15 +4,18 @@
 #include <array>
 #include <condition_variable>
 #include <cstddef>
+#include <cstring>
 #include <deque>
 #include <iterator>
 #include <limits>
 #include <map>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <string>
 #include <string_view>
 #include <thread>
+#include <type_traits>
 #include <utility>
 #include <vector>
 
@@ -46,6 +49,8 @@ struct observer {
     ordering order;
 };
 
+// The order stages run in, and also which stages exist: an observer declared in
+// any other stage is refused.
 constexpr std::array stage_order{PHALANX_STAGE_GATE, PHALANX_STAGE_PREPARE, PHALANX_STAGE_HANDLE,
                                  PHALANX_STAGE_CONCLUDE};
 
@@ -104,6 +109,23 @@ bool well_formed(const phalanx_command_decl* command, const phalanx_payload* pay
 // dereferenced, and the worker never calls a null function.
 bool well_formed(const phalanx_observer_decl* observer) noexcept {
     return observer != nullptr && observer->run != nullptr && valid_path(observer->path);
+}
+
+// The declared stage, or nothing when it is none of the stages. A module built
+// in C can store any value of the enum's integer type there, and loading one
+// outside the enum as phalanx_stage is undefined in C++, so only its bytes are
+// read, and the stage returned comes from stage_order. Assumes the C compiler
+// gives the enum the same size as the C++ one, as GCC, Clang and MSVC do.
+std::optional<phalanx_stage> declared_stage(const phalanx_observer_decl& observer) noexcept {
+    using raw_stage = std::underlying_type_t<phalanx_stage>;
+    raw_stage raw{};
+    std::memcpy(&raw, &observer.stage, sizeof raw);
+    for (const auto stage : stage_order) {
+        if (static_cast<raw_stage>(stage) == raw) {
+            return stage;
+        }
+    }
+    return std::nullopt;
 }
 
 // Null and "" both mean no name.
@@ -289,15 +311,20 @@ void instance::state::stop() {
 
 // Noexcept because it is called from C: failing to allocate ends the process
 // instead of unwinding into the module. The declaration is checked before
-// anything is copied, so a refused observer is never stored and never runs.
+// anything is copied, so a refused observer is never stored and never runs,
+// and its stage is read only through declared_stage.
 phalanx_register_result
 instance::state::register_observer(void* module, const phalanx_observer_decl* declared) noexcept {
     if (!well_formed(declared)) {
         return PHALANX_REGISTER_REFUSED;
     }
+    const auto stage = declared_stage(*declared);
+    if (!stage) {
+        return PHALANX_REGISTER_REFUSED;
+    }
     auto& record = *static_cast<module_record*>(module);
     auto& owner = *record.owner;
-    observer added{declared->path, declared->stage, {declared->run, declared->user_data}, {}};
+    observer added{declared->path, *stage, {declared->run, declared->user_data}, {}};
     auto name = name_or_empty(declared->observer_name);
     auto before = name_or_empty(declared->run_before);
     auto after = name_or_empty(declared->run_after);

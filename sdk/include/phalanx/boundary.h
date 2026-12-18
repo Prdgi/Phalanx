@@ -146,6 +146,11 @@ typedef struct phalanx_observer_decl {
     /**
      * @brief The stage the observer runs in. Observers run stage by stage, in
      * the order of #phalanx_stage.
+     *
+     * A valid stage is one of the #phalanx_stage values: PHALANX_STAGE_GATE,
+     * PHALANX_STAGE_PREPARE, PHALANX_STAGE_HANDLE or PHALANX_STAGE_CONCLUDE.
+     * C lets this field hold any other value of the enum's integer type; the
+     * framework refuses an observer whose stage is not valid.
      */
     phalanx_stage stage;
     /** @brief The function to run. Must not be null, or the observer is refused. */
@@ -197,8 +202,8 @@ typedef enum phalanx_submit_result {
  */
 typedef enum phalanx_register_result {
     PHALANX_REGISTER_ACCEPTED, /**< @brief Registered. */
-    PHALANX_REGISTER_REFUSED,  /**< @brief Not registered, for example for a null function or an
-                                  invalid path. */
+    PHALANX_REGISTER_REFUSED,  /**< @brief Not registered, for example for a null function, an
+                                  invalid path or an invalid stage. */
 } phalanx_register_result;
 
 /**
@@ -212,8 +217,9 @@ typedef struct phalanx_module_surface {
      * @brief Registers an observer. The framework copies @p observer.
      * @param module The surface's own module handle.
      * @param observer The observer to register. Refused if null, if its
-     * function is null, or if its path is not valid; see
-     * phalanx_command_decl::path. A refused observer never runs.
+     * function is null, if its path is not valid (see
+     * phalanx_command_decl::path), or if its stage is not valid (see
+     * phalanx_observer_decl::stage). A refused observer never runs.
      * @return Whether the observer was registered.
      */
     phalanx_register_result (*register_observer)(void* module,

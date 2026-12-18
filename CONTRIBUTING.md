@@ -7,7 +7,7 @@ Every change is checked against these rules. The [definition of done](#definitio
 - Write the behaviour test first and watch it fail before writing the code that makes it pass.
 - Work in vertical slices: one test, then just enough code to pass it, then the next test.
 - Test through public interfaces. A test that breaks on a refactor that changes no behaviour is testing the implementation.
-- Behaviour tests (`tests/behaviour/`, `SCENARIO`) describe what a module or the framework does, in glossary terms. Unit tests (`tests/unit/`, `TEST_CASE`) pin down each public function.
+- Behaviour tests (`tests/behaviour/`, `SCENARIO`) describe what a module or the framework does, in glossary terms. Unit tests (`tests/unit/`, `TEST_CASE`) pin down each public function. Code that both kinds share, such as a C module only C can write, goes in `tests/helpers/`.
 - The pull request lists the tests written first.
 
 ## Unit coverage

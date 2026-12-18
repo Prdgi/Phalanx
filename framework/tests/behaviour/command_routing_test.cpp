@@ -9,8 +9,13 @@
 #include <atomic>
 #include <cstddef>
 #include <deque>
+#include <limits>
 #include <string>
 #include <vector>
+
+extern "C" phalanx_register_result
+phalanx_test_observe_in_stage(const phalanx_module_surface* surface, const char* path, int stage,
+                              phalanx_observer_fn run, void* user_data);
 
 namespace {
 
@@ -381,6 +386,39 @@ SCENARIO("an observer with a null function is refused and nothing is called") {
                 instance.stop();
 
                 THEN("the command is processed and nothing reaches the refused observer") {
+                    REQUIRE(module.runs == 1);
+                    REQUIRE(refused_module.runs == 0);
+                }
+            }
+        }
+    }
+}
+
+SCENARIO("an observer with an out-of-range stage is refused and never runs") {
+    // Just outside the stages on either side, and the extremes, written from the
+    // stages themselves so they stay outside if the stages change.
+    const int stage =
+        GENERATE(PHALANX_STAGE_CONCLUDE + 1, PHALANX_STAGE_CONCLUDE + 2, PHALANX_STAGE_GATE - 1,
+                 std::numeric_limits<int>::max(), std::numeric_limits<int>::min());
+    GIVEN("an instance with a C module whose Handle observer is on /a") {
+        phalanx::instance instance;
+        counting_module module;
+        counting_module refused_module;
+        const auto& c_surface = connect_c(instance);
+        module.start(phalanx::module_surface{c_surface}, "/a");
+
+        WHEN("the module registers an observer on / in a stage that does not exist") {
+            const auto result = phalanx_test_observe_in_stage(
+                &c_surface, "/", stage, &counting_module::count, &refused_module);
+
+            THEN("registering returns refused") { REQUIRE(result == PHALANX_REGISTER_REFUSED); }
+
+            AND_WHEN("a command for /a is submitted") {
+                REQUIRE(phalanx::module_surface{c_surface}.submit("/a") ==
+                        phalanx::submit_result::accepted);
+                instance.stop();
+
+                THEN("the command is processed and the refused observer never runs") {
                     REQUIRE(module.runs == 1);
                     REQUIRE(refused_module.runs == 0);
                 }
