@@ -39,6 +39,8 @@ if (surface.submit("/chat/say", std::as_bytes(std::span{text}), "application/jso
 }
 ```
 
+`submit` and `observe` are `[[nodiscard]]`, so the compiler warns about a call that ignores the answer: a refused command is never queued, and a refused observer never runs.
+
 An observer reads them through the command surface it is handed. The view is read-only and valid only during the observer's call, and the framework owns the memory, so copy anything you need to keep:
 
 ```cpp

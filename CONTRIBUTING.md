@@ -8,6 +8,7 @@ Every change is checked against these rules. The [definition of done](#definitio
 - Work in vertical slices: one test, then just enough code to pass it, then the next test.
 - Test through public interfaces. A test that breaks on a refactor that changes no behaviour is testing the implementation.
 - Behaviour tests (`tests/behaviour/`, `SCENARIO`) describe what a module or the framework does, in glossary terms. Unit tests (`tests/unit/`, `TEST_CASE`) pin down each public function. Code that both kinds share, such as a C module only C can write, goes in `tests/helpers/`.
+- A compile-fail probe (`tests/compile/`, labelled `unit`) pins down what must not compile, such as ignoring a `[[nodiscard]]` answer: its CTest test builds the probe and passes only when the compiler's own warning for it appears.
 - The pull request lists the tests written first.
 
 ## Unit coverage
