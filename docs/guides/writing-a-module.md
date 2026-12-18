@@ -79,19 +79,21 @@ The example names every field, because GCC's `-Wextra` warns about any left out 
 
 ```cpp
 // "log" registers first but declares run_after, so "store" runs before it.
-const auto log = surface.observe({.path = "/chat", .stage = PHALANX_STAGE_HANDLE,
-                                  .run = log_chat, .user_data = nullptr, .observer_name = "log",
-                                  .run_before = nullptr, .run_after = "store"});
-const auto store = surface.observe({.path = "/chat", .stage = PHALANX_STAGE_HANDLE,
-                                    .run = store_chat, .user_data = nullptr,
-                                    .observer_name = "store", .run_before = nullptr,
-                                    .run_after = nullptr});
-const auto check = surface.observe({.path = "/chat/say", .stage = PHALANX_STAGE_GATE,
-                                    .run = check_say, .user_data = nullptr,
-                                    .observer_name = "check", .run_before = nullptr,
-                                    .run_after = nullptr});
-if (log == phalanx::register_result::refused || store == phalanx::register_result::refused ||
-    check == phalanx::register_result::refused) {
+const auto log_answer = surface.observe({.path = "/chat", .stage = PHALANX_STAGE_HANDLE,
+                                         .run = log_chat, .user_data = nullptr,
+                                         .observer_name = "log", .run_before = nullptr,
+                                         .run_after = "store"});
+const auto store_answer = surface.observe({.path = "/chat", .stage = PHALANX_STAGE_HANDLE,
+                                           .run = store_chat, .user_data = nullptr,
+                                           .observer_name = "store", .run_before = nullptr,
+                                           .run_after = nullptr});
+const auto check_answer = surface.observe({.path = "/chat/say", .stage = PHALANX_STAGE_GATE,
+                                           .run = check_say, .user_data = nullptr,
+                                           .observer_name = "check", .run_before = nullptr,
+                                           .run_after = nullptr});
+if (log_answer == phalanx::register_result::refused ||
+    store_answer == phalanx::register_result::refused ||
+    check_answer == phalanx::register_result::refused) {
     // A refused observer never runs: the module cannot work as declared.
 }
 ```

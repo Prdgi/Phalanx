@@ -22,8 +22,8 @@ if(PHALANX_BUILD_TESTS)
     # (GCC and Clang name it unused-result, MSVC numbers it C4834), so an
     # unrelated build error cannot pass it. Warnings stay errors on the probe
     # whatever PHALANX_WARNINGS_AS_ERRORS says: a probe that ever built would
-    # be up to date on the next run and print nothing. The lock stops parallel
-    # ctest runs from building in the same tree at once.
+    # be up to date on the next run and print nothing. The lock stops the probe
+    # tests of one `ctest -j` run from building in the same tree at once.
     foreach(probe observe submit)
         string(TOUPPER ${probe} probe_macro)
         set(target sdk-discard-${probe}-probe)
