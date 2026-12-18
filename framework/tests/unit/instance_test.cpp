@@ -97,6 +97,14 @@ std::vector<std::byte> bytes_of(std::string_view text) {
     return bytes;
 }
 
+// Connects a module and keeps its C module surface, for tests that call the C
+// surface directly.
+const phalanx_module_surface& connect_c(phalanx::instance& instance) {
+    const auto connection = instance.connect(phalanx::make_module_info("c-module", "1.0.0"));
+    REQUIRE(connection.surface != nullptr);
+    return *connection.surface;
+}
+
 struct staged {
     phalanx_stage stage;
     const char* label;
@@ -666,4 +674,51 @@ TEST_CASE("each command's observers read that command's own payload", "[instance
     REQUIRE(observed.reads[0].format == "text/plain");
     REQUIRE(observed.reads[1].payload == bytes_of("second"));
     REQUIRE(observed.reads[1].format == "application/json");
+}
+
+TEST_CASE("a null payload at the C surface is an empty payload with no format", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    phalanx::module_surface{c_surface}.observe(observed.on("/a"));
+    const phalanx_command_decl command{"/a"};
+
+    REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].payload.empty());
+    REQUIRE(observed.reads[0].payload_non_null);
+    REQUIRE(observed.reads[0].format.empty());
+}
+
+TEST_CASE("a command submitted with only a path has an empty payload and no format", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/a"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].payload.empty());
+    REQUIRE(observed.reads[0].payload_non_null);
+    REQUIRE(observed.reads[0].format.empty());
+}
+
+TEST_CASE("a null format reads as no format", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    phalanx::module_surface{c_surface}.observe(observed.on("/a"));
+    const phalanx_command_decl command{"/a"};
+    const phalanx_payload payload{"x", 1, nullptr};
+
+    REQUIRE(c_surface.submit(c_surface.module, &command, &payload) == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].payload == bytes_of("x"));
+    REQUIRE(observed.reads[0].format.empty());
 }

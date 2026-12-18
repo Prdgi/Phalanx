@@ -285,8 +285,11 @@ name_id instance::state::intern(module_record& module, std::string name) {
 // https://github.com/Prdgi/Phalanx_test_claude_2/issues/53 refuses instead.
 phalanx_submit_result instance::state::submit(void* module, const phalanx_command_decl* command,
                                               const phalanx_payload* payload) noexcept {
-    const auto* const bytes = static_cast<const char*>(payload->data);
-    queued_command queued{command->path, {bytes, payload->size}, name_or_empty(payload->format)};
+    queued_command queued{command->path, {}, {}};
+    if (payload != nullptr) {
+        queued.payload.assign(static_cast<const char*>(payload->data), payload->size);
+        queued.format = name_or_empty(payload->format);
+    }
     return static_cast<module_record*>(module)->owner->enqueue(std::move(queued));
 }
 
