@@ -66,9 +66,36 @@ struct queued_command {
     std::string format;
 };
 
-// A submission names a command, and a payload with bytes says where they are.
+// The bytes a path's levels may hold: the unreserved characters of a URI.
+bool unreserved(char byte) noexcept {
+    return (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+           (byte >= '0' && byte <= '9') || byte == '-' || byte == '.' || byte == '_' || byte == '~';
+}
+
+// Whether a path is "/" or one or more '/'-led levels, none empty, as
+// boundary.h defines. Nothing else is interpreted, so ".." and case pass as
+// they are.
+bool valid_path(const char* path) noexcept {
+    if (path == nullptr || *path != '/') {
+        return false;
+    }
+    const std::string_view text{path};
+    if (text == "/") {
+        return true;
+    }
+    for (std::size_t at = 1; at < text.size(); ++at) {
+        const bool empty_level = text[at] == '/' && text[at - 1] == '/';
+        if (empty_level || (text[at] != '/' && !unreserved(text[at]))) {
+            return false;
+        }
+    }
+    return text.back() != '/';
+}
+
+// A submission names a command at a valid path, and a payload with bytes says
+// where they are.
 bool well_formed(const phalanx_command_decl* command, const phalanx_payload* payload) noexcept {
-    return command != nullptr &&
+    return command != nullptr && valid_path(command->path) &&
            (payload == nullptr || payload->data != nullptr || payload->size == 0);
 }
 

@@ -76,7 +76,17 @@ typedef struct phalanx_payload {
  * the ones already here.
  */
 typedef struct phalanx_command_decl {
-    /** @brief The command's path, such as "/a". Never null. */
+    /**
+     * @brief The command's path, such as "/chat/say".
+     *
+     * A valid path is never null and starts with '/'. It is either "/" alone
+     * or one or more levels, each a '/' followed by one or more of the
+     * unreserved characters A-Z, a-z, 0-9, '-', '.', '_' and '~'. So "/",
+     * "/a" and "/chat/say" are valid, but "", "chat", "/chat/", "//" and
+     * "/a b" are not. The framework refuses a command whose path is not
+     * valid. Paths are compared byte for byte: case matters and
+     * ".." has no special meaning.
+     */
     const char* path;
 } phalanx_command_decl;
 
@@ -201,7 +211,8 @@ typedef struct phalanx_module_surface {
      * the caller's buffers need stay valid only during the call, and the
      * caller still owns them.
      * @param module The surface's own module handle.
-     * @param command The command. Refused if null.
+     * @param command The command. Refused if null, or if its path is not
+     * valid; see phalanx_command_decl::path.
      * @param payload The command's payload, or null for an empty payload with
      * no format. Refused if its data is null and its size is not 0.
      * @return Whether the command was accepted.

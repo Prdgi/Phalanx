@@ -4,6 +4,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/generators/catch_generators_range.hpp>
 
 #include <array>
 #include <atomic>
@@ -110,6 +111,13 @@ const phalanx_module_surface& connect_c(phalanx::instance& instance) {
 struct staged {
     phalanx_stage stage;
     const char* label;
+};
+
+// Paths the framework refuses: no leading '/', an empty level, a trailing '/',
+// or a byte outside the unreserved characters A-Z a-z 0-9 - . _ ~.
+constexpr std::array malformed_paths{
+    "",     "chat",  "chat/say", "/chat/",       "//",   "/chat//say", "//chat",
+    "/a b", "/a\tb", "/a\x7f",   "/caf\xc3\xa9", "/a:b", "/a?b",       "/a%20",
 };
 
 phalanx::module_surface connect(phalanx::instance& instance, const char* name = "example") {
@@ -814,4 +822,45 @@ TEST_CASE("a format of \"\" reads as no format, whatever the payload", "[instanc
     REQUIRE(observed.reads.size() == 1);
     REQUIRE(observed.reads[0].payload == bytes_of("data"));
     REQUIRE(observed.reads[0].format.empty());
+}
+
+TEST_CASE("a command to a malformed path is refused", "[instance]") {
+    const char* const path = GENERATE(from_range(malformed_paths));
+    phalanx::instance instance;
+    counter observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/"));
+
+    REQUIRE(surface.submit(path) == phalanx::submit_result::refused);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
+TEST_CASE("a command with a null path is refused", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    phalanx::module_surface{c_surface}.observe(observed.on("/"));
+    const phalanx_command_decl command{nullptr};
+
+    REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_REFUSED);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
+TEST_CASE("a well-formed path is accepted byte for byte", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/chat"));
+
+    for (const char* const path : {"/", "/a", "/Chat", "/a-b_c.d~e", "/chat/.."}) {
+        REQUIRE(surface.submit(path) == phalanx::submit_result::accepted);
+    }
+    instance.stop();
+
+    // Only /chat/.. reaches /chat: case matters and ".." is not interpreted.
+    REQUIRE(observed.runs == 1);
 }

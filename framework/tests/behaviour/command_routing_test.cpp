@@ -278,3 +278,24 @@ SCENARIO("an observer reads the payload and its format tag unchanged") {
         }
     }
 }
+
+SCENARIO("a command sent to a malformed path is refused") {
+    GIVEN("an instance with a module whose Handle observer is on /") {
+        phalanx::instance instance;
+        counting_module module;
+        const auto surface = connect(instance);
+        module.start(surface, "/");
+
+        WHEN("commands for /chat/ and chat are submitted") {
+            const auto trailing_slash = surface.submit("/chat/");
+            const auto no_leading_slash = surface.submit("chat");
+            instance.stop();
+
+            THEN("both are refused") {
+                REQUIRE(trailing_slash == phalanx::submit_result::refused);
+                REQUIRE(no_leading_slash == phalanx::submit_result::refused);
+            }
+            THEN("the observer never runs") { REQUIRE(module.runs == 0); }
+        }
+    }
+}

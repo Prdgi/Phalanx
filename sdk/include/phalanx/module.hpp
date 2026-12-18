@@ -60,7 +60,8 @@ class module_surface {
      * @brief Submits a command. Never blocks.
      *
      * The framework copies the path, payload and format before returning.
-     * @param path The command's path, such as "/a".
+     * @param path The command's path, such as "/a". Refused if not valid; see
+     * phalanx_command_decl::path.
      * @param payload The command's payload; empty by default.
      * @param format The payload's format, such as "application/json", or null
      * or "" for none.
