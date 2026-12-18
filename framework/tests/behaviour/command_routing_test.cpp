@@ -86,6 +86,14 @@ phalanx::module_surface connect(phalanx::instance& instance) {
     return phalanx::module_surface{*connection.surface};
 }
 
+// Connects a module and keeps its C module surface, for scenarios that pass
+// what only a C module can: the C++ wrapper never passes a null declaration.
+const phalanx_module_surface& connect_c(phalanx::instance& instance) {
+    const auto connection = instance.connect(phalanx::make_module_info("c-module", "1.0.0"));
+    REQUIRE(connection.result == phalanx::connect_result::accepted);
+    return *connection.surface;
+}
+
 } // namespace
 
 SCENARIO("an observer handles a command sent to its path") {
@@ -324,6 +332,58 @@ SCENARIO("an observer on a malformed path is refused and never runs") {
                 instance.stop();
 
                 THEN("the observer never runs") { REQUIRE(module.runs == 0); }
+            }
+        }
+    }
+}
+
+SCENARIO("registering a null observer declaration is refused") {
+    GIVEN("an instance with a C module whose Handle observer is on /a") {
+        phalanx::instance instance;
+        counting_module module;
+        const auto& c_surface = connect_c(instance);
+        module.start(phalanx::module_surface{c_surface}, "/a");
+
+        WHEN("the module registers a null declaration") {
+            const auto result = c_surface.register_observer(c_surface.module, nullptr);
+
+            THEN("registering returns refused") { REQUIRE(result == PHALANX_REGISTER_REFUSED); }
+
+            AND_WHEN("a command for /a is submitted") {
+                REQUIRE(phalanx::module_surface{c_surface}.submit("/a") ==
+                        phalanx::submit_result::accepted);
+                instance.stop();
+
+                THEN("the instance still processes it") { REQUIRE(module.runs == 1); }
+            }
+        }
+    }
+}
+
+SCENARIO("an observer with a null function is refused and nothing is called") {
+    GIVEN("an instance with a module whose Handle observer is on /a") {
+        phalanx::instance instance;
+        counting_module module;
+        counting_module refused_module;
+        const auto surface = connect(instance);
+        module.start(surface, "/a");
+
+        WHEN("the module registers an observer on /a with a null function") {
+            const auto result = surface.observe(
+                {"/a", PHALANX_STAGE_HANDLE, nullptr, &refused_module, nullptr, nullptr, nullptr});
+
+            THEN("registering returns refused") {
+                REQUIRE(result == phalanx::register_result::refused);
+            }
+
+            AND_WHEN("a command for /a is submitted") {
+                REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+                instance.stop();
+
+                THEN("the command is processed and nothing reaches the refused observer") {
+                    REQUIRE(module.runs == 1);
+                    REQUIRE(refused_module.runs == 0);
+                }
             }
         }
     }

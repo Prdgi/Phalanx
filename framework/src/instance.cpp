@@ -99,6 +99,13 @@ bool well_formed(const phalanx_command_decl* command, const phalanx_payload* pay
            (payload == nullptr || payload->data != nullptr || payload->size == 0);
 }
 
+// A registration declares an observer at a valid path with a function to run.
+// The declaration is checked before it is read, so a null one is never
+// dereferenced, and the worker never calls a null function.
+bool well_formed(const phalanx_observer_decl* observer) noexcept {
+    return observer != nullptr && observer->run != nullptr && valid_path(observer->path);
+}
+
 // Null and "" both mean no name.
 std::string name_or_empty(const char* name) { return name == nullptr ? std::string{} : name; }
 
@@ -281,13 +288,11 @@ void instance::state::stop() {
 }
 
 // Noexcept because it is called from C: failing to allocate ends the process
-// instead of unwinding into the module. The path is checked before anything is
-// copied, so a refused observer is never stored and never runs. A null
-// declaration is still dereferenced, until
-// https://github.com/Prdgi/Phalanx_test_claude_2/issues/60 refuses it.
+// instead of unwinding into the module. The declaration is checked before
+// anything is copied, so a refused observer is never stored and never runs.
 phalanx_register_result
 instance::state::register_observer(void* module, const phalanx_observer_decl* declared) noexcept {
-    if (!valid_path(declared->path)) {
+    if (!well_formed(declared)) {
         return PHALANX_REGISTER_REFUSED;
     }
     auto& record = *static_cast<module_record*>(module);

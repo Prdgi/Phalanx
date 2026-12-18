@@ -57,7 +57,8 @@ class module_surface {
      * first. Observers on the same path run in the order their run-before and
      * run-after declarations give, and otherwise in the order they registered.
      * @param observer The observer, declared as plain data. The framework copies it.
-     * Refused if its path is not valid; see phalanx_command_decl::path.
+     * Refused if its function is null or its path is not valid; see
+     * phalanx_command_decl::path.
      * @return Whether the observer was registered.
      */
     register_result observe(const phalanx_observer_decl& observer) const {
