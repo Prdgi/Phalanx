@@ -789,7 +789,9 @@ TEST_CASE("the framework copies the payload, so the submitter may free its buffe
 
     auto buffer = std::make_unique<std::string>("original");
     const auto bytes = std::as_bytes(std::span{buffer->data(), buffer->size()});
-    REQUIRE(surface.submit("/a", bytes, buffer->c_str()) == phalanx::submit_result::accepted);
+    // CHECK, not REQUIRE, until the gate opens: a REQUIRE failing here would
+    // leave the worker waiting on the gate and the test hung.
+    CHECK(surface.submit("/a", bytes, buffer->c_str()) == phalanx::submit_result::accepted);
     buffer->assign("changed!");
     buffer.reset();
     held.open.release();
@@ -798,4 +800,18 @@ TEST_CASE("the framework copies the payload, so the submitter may free its buffe
     REQUIRE(observed.reads.size() == 1);
     REQUIRE(observed.reads[0].payload == bytes_of("original"));
     REQUIRE(observed.reads[0].format == "original");
+}
+
+TEST_CASE("a format of \"\" reads as no format, whatever the payload", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/a"));
+
+    REQUIRE(surface.submit("/a", bytes_of("data"), "") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].payload == bytes_of("data"));
+    REQUIRE(observed.reads[0].format.empty());
 }

@@ -76,7 +76,7 @@ typedef struct phalanx_payload {
  * the ones already here.
  */
 typedef struct phalanx_command_decl {
-    /** @brief The command's path, such as "/a". */
+    /** @brief The command's path, such as "/a". Never null. */
     const char* path;
 } phalanx_command_decl;
 
