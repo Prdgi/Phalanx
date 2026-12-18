@@ -10,10 +10,15 @@
 #include <atomic>
 #include <cstddef>
 #include <deque>
+#include <limits>
 #include <memory>
 #include <semaphore>
 #include <string>
 #include <vector>
+
+extern "C" phalanx_register_result
+phalanx_test_observe_in_stage(const phalanx_module_surface* surface, const char* path, int stage,
+                              phalanx_observer_fn run, void* user_data);
 
 namespace {
 
@@ -930,4 +935,35 @@ TEST_CASE("an observer on a well-formed path is accepted", "[instance]") {
     const auto surface = connect(instance);
 
     REQUIRE(surface.observe(observed.on(path)) == phalanx::register_result::accepted);
+}
+
+TEST_CASE("an observer in a stage outside phalanx_stage is refused and never runs", "[instance]") {
+    const int stage =
+        GENERATE(PHALANX_STAGE_CONCLUDE + 1, PHALANX_STAGE_CONCLUDE + 2, PHALANX_STAGE_GATE - 1,
+                 std::numeric_limits<int>::max(), std::numeric_limits<int>::min());
+    phalanx::instance instance;
+    counter refused;
+    const auto& c_surface = connect_c(instance);
+
+    REQUIRE(phalanx_test_observe_in_stage(&c_surface, "/", stage, &counter::count, &refused) ==
+            PHALANX_REGISTER_REFUSED);
+    REQUIRE(phalanx::module_surface{c_surface}.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(refused.runs == 0);
+}
+
+TEST_CASE("an observer in each stage is accepted and runs", "[instance]") {
+    const auto stage = GENERATE(PHALANX_STAGE_GATE, PHALANX_STAGE_PREPARE, PHALANX_STAGE_HANDLE,
+                                PHALANX_STAGE_CONCLUDE);
+    phalanx::instance instance;
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+
+    REQUIRE(phalanx_test_observe_in_stage(&c_surface, "/", stage, &counter::count, &observed) ==
+            PHALANX_REGISTER_ACCEPTED);
+    REQUIRE(phalanx::module_surface{c_surface}.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.runs == 1);
 }

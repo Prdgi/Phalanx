@@ -37,7 +37,7 @@ A module that ships with the framework to provide its essential services, such a
 _Avoid_: Built-in, system module
 
 **Stage**:
-A named step of command processing, ordered by the framework, in which the observers matching a command run. The four stages, in order, are Gate (permission checks), Prepare (transforming the command), Handle (the main work) and Conclude (logging and audit).
+A named step of command processing, ordered by the framework, in which the observers matching a command run. The four stages, in order, are Gate (permission checks), Prepare (transforming the command), Handle (the main work) and Conclude (logging and audit). The framework refuses an observer declared in any other stage.
 _Avoid_: Phase, layer, step
 
 **Context**:

@@ -1,6 +1,6 @@
 # phalanx-framework: the framework itself, built as a static library.
 # include/ holds the API a host uses; src/ is private.
-project(phalanx-framework VERSION ${phalanx_VERSION} LANGUAGES CXX)
+project(phalanx-framework VERSION ${phalanx_VERSION} LANGUAGES C CXX)
 
 add_library(phalanx-framework STATIC
     src/framework.cpp
@@ -24,8 +24,10 @@ phalanx_set_warnings(phalanx-framework)
 if(PHALANX_BUILD_TESTS)
     phalanx_add_test_suite(framework KIND unit
         SOURCES tests/unit/framework_test.cpp tests/unit/instance_test.cpp
+            tests/helpers/c_module.c
         LINK phalanx::framework)
     phalanx_add_test_suite(framework KIND behaviour
         SOURCES tests/behaviour/module_connection_test.cpp tests/behaviour/command_routing_test.cpp
+            tests/helpers/c_module.c
         LINK phalanx::framework)
 endif()
