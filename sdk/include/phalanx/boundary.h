@@ -76,7 +76,17 @@ typedef struct phalanx_payload {
  * the ones already here.
  */
 typedef struct phalanx_command_decl {
-    /** @brief The command's path, such as "/a". Never null. */
+    /**
+     * @brief The command's path, such as "/chat/say".
+     *
+     * A valid path is never null and starts with '/'. It is either "/" alone
+     * or one or more levels, each a '/' followed by one or more of the
+     * unreserved characters A-Z, a-z, 0-9, '-', '.', '_' and '~'. So "/",
+     * "/a" and "/chat/say" are valid, but "", "chat", "/chat/", "//" and
+     * "/a b" are not. The framework refuses a command or an observer whose
+     * path is not valid. Paths are compared byte for byte: case matters and
+     * ".." has no special meaning.
+     */
     const char* path;
 } phalanx_command_decl;
 
@@ -113,7 +123,8 @@ typedef void (*phalanx_observer_fn)(const phalanx_command_surface* command, void
  */
 typedef struct phalanx_observer_decl {
     /**
-     * @brief The path the observer applies to, such as "/chat". Never null.
+     * @brief The path the observer applies to, such as "/chat". Must be valid,
+     * as phalanx_command_decl::path defines, or the observer is refused.
      *
      * The observer also applies to every path below it, so "/chat" covers
      * "/chat/say" but not "/chatroom", and "/" covers every path. Paths are
@@ -128,8 +139,8 @@ typedef struct phalanx_observer_decl {
      * the earliest registered observer in a conflict that waits on no
      * observer outside it runs first, and every declaration outside the
      * conflict still holds; no observer is dropped or run twice. A
-     * declaration never reorders observers in different stages, nor, for
-     * paths that start with '/', observers on different paths.
+     * declaration never reorders observers in different stages or on
+     * different paths.
      */
     const char* path;
     /**
@@ -182,6 +193,14 @@ typedef enum phalanx_submit_result {
 } phalanx_submit_result;
 
 /**
+ * @brief Whether the framework took a registered observer.
+ */
+typedef enum phalanx_register_result {
+    PHALANX_REGISTER_ACCEPTED, /**< @brief Registered. */
+    PHALANX_REGISTER_REFUSED,  /**< @brief Not registered, for example for an invalid path. */
+} phalanx_register_result;
+
+/**
  * @brief The module surface: what a connected module uses to reach its
  * instance. Each connection gets its own.
  */
@@ -191,9 +210,12 @@ typedef struct phalanx_module_surface {
     /**
      * @brief Registers an observer. The framework copies @p observer.
      * @param module The surface's own module handle.
-     * @param observer The observer to register.
+     * @param observer The observer to register. Refused if its path is not
+     * valid; see phalanx_command_decl::path. A refused observer never runs.
+     * @return Whether the observer was registered.
      */
-    void (*register_observer)(void* module, const phalanx_observer_decl* observer);
+    phalanx_register_result (*register_observer)(void* module,
+                                                 const phalanx_observer_decl* observer);
     /**
      * @brief Submits a command. Never blocks.
      *
@@ -201,7 +223,8 @@ typedef struct phalanx_module_surface {
      * the caller's buffers need stay valid only during the call, and the
      * caller still owns them.
      * @param module The surface's own module handle.
-     * @param command The command. Refused if null.
+     * @param command The command. Refused if null, or if its path is not
+     * valid; see phalanx_command_decl::path.
      * @param payload The command's payload, or null for an empty payload with
      * no format. Refused if its data is null and its size is not 0.
      * @return Whether the command was accepted.

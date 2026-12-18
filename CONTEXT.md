@@ -9,7 +9,7 @@ A path, a payload and metadata, passed into the framework, which routes it to th
 _Avoid_: Request, message, event
 
 **Path**:
-The address of a command, such as `/chat/say`, which decides which observers it reaches.
+The address of a command, such as `/chat/say`, which decides which observers it reaches. It starts with `/` and names each level below it with letters, digits, `-`, `.`, `_` or `~`, so `/` and `/chat/say` are paths but `chat` and `/chat/` are not. The framework refuses a command or observer whose path is malformed.
 _Avoid_: Route, topic, name
 
 **Payload**:

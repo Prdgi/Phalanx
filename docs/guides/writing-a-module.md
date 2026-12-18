@@ -49,6 +49,8 @@ void on_say(const phalanx_command_surface* command, void* self) {
 
 A C module fills a `phalanx_command_decl` and a `phalanx_payload` and passes both to the module surface's `submit`; a null payload means an empty one with no format.
 
+`submit` refuses a command whose path is malformed. A path starts with `/` and names each level below it with letters, digits, `-`, `.`, `_` or `~`, so `/chat/say` is accepted but `chat`, `/chat/` and `/chat say` are refused; `phalanx_command_decl::path` in `boundary.h` has the full rule.
+
 ## Building
 
 Inside the framework build, add the folder name to `PHALANX_MODULES`:

@@ -32,6 +32,12 @@ enum class submit_result {
     refused = PHALANX_SUBMIT_REFUSED,   ///< Not queued.
 };
 
+/// Whether the framework took a registered observer.
+enum class register_result {
+    accepted = PHALANX_REGISTER_ACCEPTED, ///< Registered.
+    refused = PHALANX_REGISTER_REFUSED,   ///< Not registered; the observer never runs.
+};
+
 /**
  * @brief What a connected module uses to reach its instance: a thin view over
  * the C module surface.
@@ -51,16 +57,20 @@ class module_surface {
      * first. Observers on the same path run in the order their run-before and
      * run-after declarations give, and otherwise in the order they registered.
      * @param observer The observer, declared as plain data. The framework copies it.
+     * Refused if its path is not valid; see phalanx_command_decl::path.
+     * @return Whether the observer was registered.
      */
-    void observe(const phalanx_observer_decl& observer) const {
-        surface_->register_observer(surface_->module, &observer);
+    register_result observe(const phalanx_observer_decl& observer) const {
+        return static_cast<register_result>(
+            surface_->register_observer(surface_->module, &observer));
     }
 
     /**
      * @brief Submits a command. Never blocks.
      *
      * The framework copies the path, payload and format before returning.
-     * @param path The command's path, such as "/a".
+     * @param path The command's path, such as "/a". Refused if not valid; see
+     * phalanx_command_decl::path.
      * @param payload The command's payload; empty by default.
      * @param format The payload's format, such as "application/json", or null
      * or "" for none.

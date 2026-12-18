@@ -3,6 +3,7 @@
 #include <phalanx/module.hpp>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <array>
 #include <atomic>
@@ -22,8 +23,9 @@ struct counting_module {
         ++static_cast<counting_module*>(self)->runs;
     }
 
-    void start(phalanx::module_surface surface, const char* path) {
-        surface.observe({path, PHALANX_STAGE_HANDLE, &count, this, nullptr, nullptr, nullptr});
+    phalanx::register_result start(phalanx::module_surface surface, const char* path) {
+        return surface.observe(
+            {path, PHALANX_STAGE_HANDLE, &count, this, nullptr, nullptr, nullptr});
     }
 };
 
@@ -274,6 +276,54 @@ SCENARIO("an observer reads the payload and its format tag unchanged") {
             }
             THEN("the observer sees the format tag") {
                 REQUIRE(module.format == "application/octet-stream");
+            }
+        }
+    }
+}
+
+SCENARIO("a command sent to a malformed path is refused") {
+    GIVEN("an instance with a module whose Handle observer is on /") {
+        phalanx::instance instance;
+        counting_module module;
+        const auto surface = connect(instance);
+        module.start(surface, "/");
+
+        WHEN("commands for /chat/ and chat are submitted") {
+            const auto trailing_slash = surface.submit("/chat/");
+            const auto no_leading_slash = surface.submit("chat");
+            instance.stop();
+
+            THEN("both are refused") {
+                REQUIRE(trailing_slash == phalanx::submit_result::refused);
+                REQUIRE(no_leading_slash == phalanx::submit_result::refused);
+            }
+            THEN("the observer never runs") { REQUIRE(module.runs == 0); }
+        }
+    }
+}
+
+SCENARIO("an observer on a malformed path is refused and never runs") {
+    // The empty path is the hardest case: before paths were checked, an
+    // observer on it covered every path.
+    const char* const path = GENERATE("/chat/", "chat", "");
+    GIVEN("an instance with a connected module") {
+        phalanx::instance instance;
+        counting_module module;
+        const auto surface = connect(instance);
+
+        WHEN("the module registers a Handle observer on a malformed path") {
+            const auto result = module.start(surface, path);
+
+            THEN("registering returns refused") {
+                REQUIRE(result == phalanx::register_result::refused);
+            }
+
+            AND_WHEN("commands for /chat and /chat/say are submitted") {
+                REQUIRE(surface.submit("/chat") == phalanx::submit_result::accepted);
+                REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
+                instance.stop();
+
+                THEN("the observer never runs") { REQUIRE(module.runs == 0); }
             }
         }
     }

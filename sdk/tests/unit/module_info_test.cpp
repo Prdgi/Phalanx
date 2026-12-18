@@ -29,11 +29,15 @@ namespace {
 struct stub_surface {
     const phalanx_observer_decl* observed = nullptr;
     const char* submitted = nullptr;
+    phalanx_register_result registration = PHALANX_REGISTER_ACCEPTED;
     phalanx_submit_result answer = PHALANX_SUBMIT_ACCEPTED;
     phalanx_module_surface table{this, &record_observer, &record_submit};
 
-    static void record_observer(void* self, const phalanx_observer_decl* observer) {
-        static_cast<stub_surface*>(self)->observed = observer;
+    static phalanx_register_result record_observer(void* self,
+                                                   const phalanx_observer_decl* observer) {
+        auto& stub = *static_cast<stub_surface*>(self);
+        stub.observed = observer;
+        return stub.registration;
     }
     static phalanx_submit_result record_submit(void* self, const phalanx_command_decl* command,
                                                const phalanx_payload* /*payload*/) {
@@ -57,6 +61,17 @@ TEST_CASE("module_surface passes an observer to the C surface", "[module]") {
     phalanx::module_surface{stub.table}.observe(observer);
 
     REQUIRE(stub.observed == &observer);
+}
+
+TEST_CASE("module_surface registers through the C surface and maps its answer", "[module]") {
+    stub_surface stub;
+    const phalanx::module_surface surface{stub.table};
+    const phalanx_observer_decl observer{};
+
+    REQUIRE(surface.observe(observer) == phalanx::register_result::accepted);
+
+    stub.registration = PHALANX_REGISTER_REFUSED;
+    REQUIRE(surface.observe(observer) == phalanx::register_result::refused);
 }
 
 TEST_CASE("module_surface submits through the C surface and maps its answer", "[module]") {

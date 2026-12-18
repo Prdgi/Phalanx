@@ -66,9 +66,36 @@ struct queued_command {
     std::string format;
 };
 
-// A submission names a command, and a payload with bytes says where they are.
+// The bytes a path's levels may hold: the unreserved characters of a URI.
+bool unreserved(char byte) noexcept {
+    return (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
+           (byte >= '0' && byte <= '9') || byte == '-' || byte == '.' || byte == '_' || byte == '~';
+}
+
+// Whether a path is "/" or one or more '/'-led levels, none empty, as
+// boundary.h defines. Nothing else is interpreted, so ".." and case pass as
+// they are.
+bool valid_path(const char* path) noexcept {
+    if (path == nullptr || *path != '/') {
+        return false;
+    }
+    const std::string_view text{path};
+    if (text == "/") {
+        return true;
+    }
+    for (std::size_t at = 1; at < text.size(); ++at) {
+        const bool empty_level = text[at] == '/' && text[at - 1] == '/';
+        if (empty_level || (text[at] != '/' && !unreserved(text[at]))) {
+            return false;
+        }
+    }
+    return text.back() != '/';
+}
+
+// A submission names a command at a valid path, and a payload with bytes says
+// where they are.
 bool well_formed(const phalanx_command_decl* command, const phalanx_payload* payload) noexcept {
-    return command != nullptr &&
+    return command != nullptr && valid_path(command->path) &&
            (payload == nullptr || payload->data != nullptr || payload->size == 0);
 }
 
@@ -207,7 +234,8 @@ class instance::state {
         std::map<std::string, name_id> names;
     };
 
-    static void register_observer(void* module, const phalanx_observer_decl* declared) noexcept;
+    static phalanx_register_result
+    register_observer(void* module, const phalanx_observer_decl* declared) noexcept;
     static phalanx_submit_result submit(void* module, const phalanx_command_decl* command,
                                         const phalanx_payload* payload) noexcept;
 
@@ -253,9 +281,15 @@ void instance::state::stop() {
 }
 
 // Noexcept because it is called from C: failing to allocate ends the process
-// instead of unwinding into the module.
-void instance::state::register_observer(void* module,
-                                        const phalanx_observer_decl* declared) noexcept {
+// instead of unwinding into the module. The path is checked before anything is
+// copied, so a refused observer is never stored and never runs. A null
+// declaration is still dereferenced, until
+// https://github.com/Prdgi/Phalanx_test_claude_2/issues/60 refuses it.
+phalanx_register_result
+instance::state::register_observer(void* module, const phalanx_observer_decl* declared) noexcept {
+    if (!valid_path(declared->path)) {
+        return PHALANX_REGISTER_REFUSED;
+    }
     auto& record = *static_cast<module_record*>(module);
     auto& owner = *record.owner;
     observer added{declared->path, declared->stage, {declared->run, declared->user_data}, {}};
@@ -267,6 +301,7 @@ void instance::state::register_observer(void* module,
     added.order.before = owner.intern(record, std::move(before));
     added.order.after = owner.intern(record, std::move(after));
     owner.observers_.push_back(std::move(added));
+    return PHALANX_REGISTER_ACCEPTED;
 }
 
 // The id of one of a module's observer names, allocated on first use so a
@@ -331,8 +366,7 @@ bool instance::state::next(queued_command& command) {
 // observers run without holding it. The observers covering one path are all
 // prefixes of it, so the length of an observer's path is its depth, and sorting
 // by it runs ancestors first. Observers of equal depth share a path, and their
-// declarations order them; "/" also covers a path without a leading '/', which
-// https://github.com/Prdgi/Phalanx_test_claude_2/issues/49 will refuse.
+// declarations order them.
 std::vector<observer_call> instance::state::matching(const std::string& path, phalanx_stage stage) {
     std::vector<covering> found;
     {
