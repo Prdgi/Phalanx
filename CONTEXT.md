@@ -13,7 +13,7 @@ The address of a command, such as `/chat/say`, which decides which observers it 
 _Avoid_: Route, topic, name
 
 **Payload**:
-The data a command carries, which the framework conveys without interpreting.
+The data a command carries, with the format tag its submitter set, which the framework conveys without interpreting either.
 _Avoid_: Body, arguments, message
 
 **Observer**:
@@ -61,7 +61,7 @@ A running copy of the framework with its own set of registered modules.
 _Avoid_: Server, node, host
 
 **Metadata**:
-The entries a command carries beside its payload, some stamped by the framework (the submitting module, a unique id) and some set by the submitter (its priority request, the payload's format).
+The entries a command carries beside its payload, some stamped by the framework (the submitting module, a unique id) and some set by the submitter (its priority request).
 _Avoid_: Headers, envelope, attributes
 
 **Serial key**:

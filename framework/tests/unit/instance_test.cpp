@@ -1,3 +1,4 @@
+#include <phalanx/command.hpp>
 #include <phalanx/instance.hpp>
 #include <phalanx/module.hpp>
 
@@ -6,7 +7,10 @@
 
 #include <array>
 #include <atomic>
+#include <cstddef>
 #include <deque>
+#include <memory>
+#include <semaphore>
 #include <string>
 #include <vector>
 
@@ -62,6 +66,46 @@ struct recorder {
         return declared;
     }
 };
+
+// Keeps a copy of the payload and format each observer reads, in the order
+// they ran, since the view an observer gets lasts only for its call.
+struct reader {
+    struct read {
+        std::vector<std::byte> payload{};
+        std::string format{};
+        bool payload_non_null = false;
+    };
+
+    std::vector<read> reads;
+
+    static void keep(const phalanx_command_surface* command, void* self) {
+        const phalanx::command_surface surface{*command};
+        const auto bytes = surface.payload();
+        static_cast<reader*>(self)->reads.push_back({{bytes.begin(), bytes.end()},
+                                                     std::string{surface.format()},
+                                                     command->payload->data != nullptr});
+    }
+
+    phalanx_observer_decl on(const char* path, phalanx_stage stage = PHALANX_STAGE_HANDLE) {
+        return {path, stage, &keep, this, nullptr, nullptr, nullptr};
+    }
+};
+
+std::vector<std::byte> bytes_of(std::string_view text) {
+    std::vector<std::byte> bytes;
+    for (const char letter : text) {
+        bytes.push_back(static_cast<std::byte>(letter));
+    }
+    return bytes;
+}
+
+// Connects a module and keeps its C module surface, for tests that call the C
+// surface directly.
+const phalanx_module_surface& connect_c(phalanx::instance& instance) {
+    const auto connection = instance.connect(phalanx::make_module_info("c-module", "1.0.0"));
+    REQUIRE(connection.surface != nullptr);
+    return *connection.surface;
+}
 
 struct staged {
     phalanx_stage stage;
@@ -578,4 +622,196 @@ TEST_CASE("names are copied when an observer registers", "[instance]") {
     instance.stop();
 
     REQUIRE(recording.order == std::vector<std::string>{"A", "B", "E", "D"});
+}
+
+TEST_CASE("an observer reads the payload and format its command was submitted with", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/a"));
+    const auto submitted = bytes_of("{\"say\":\"hi\"}");
+
+    REQUIRE(surface.submit("/a", submitted, "application/json") ==
+            phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].payload == submitted);
+    REQUIRE(observed.reads[0].format == "application/json");
+}
+
+TEST_CASE("every observer of a command, in every stage, reads the same payload", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/a", PHALANX_STAGE_GATE));
+    surface.observe(observed.on("/", PHALANX_STAGE_HANDLE));
+    surface.observe(observed.on("/a", PHALANX_STAGE_CONCLUDE));
+    const auto submitted = bytes_of("payload");
+
+    REQUIRE(surface.submit("/a", submitted, "text/plain") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 3);
+    for (const auto& read : observed.reads) {
+        REQUIRE(read.payload == submitted);
+        REQUIRE(read.format == "text/plain");
+    }
+}
+
+TEST_CASE("each command's observers read that command's own payload", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/"));
+
+    REQUIRE(surface.submit("/a", bytes_of("first"), "text/plain") ==
+            phalanx::submit_result::accepted);
+    REQUIRE(surface.submit("/b", bytes_of("second"), "application/json") ==
+            phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 2);
+    REQUIRE(observed.reads[0].payload == bytes_of("first"));
+    REQUIRE(observed.reads[0].format == "text/plain");
+    REQUIRE(observed.reads[1].payload == bytes_of("second"));
+    REQUIRE(observed.reads[1].format == "application/json");
+}
+
+TEST_CASE("a null payload at the C surface is an empty payload with no format", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    phalanx::module_surface{c_surface}.observe(observed.on("/a"));
+    const phalanx_command_decl command{"/a"};
+
+    REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].payload.empty());
+    REQUIRE(observed.reads[0].payload_non_null);
+    REQUIRE(observed.reads[0].format.empty());
+}
+
+TEST_CASE("a command submitted with only a path has an empty payload and no format", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/a"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].payload.empty());
+    REQUIRE(observed.reads[0].payload_non_null);
+    REQUIRE(observed.reads[0].format.empty());
+}
+
+TEST_CASE("a null format reads as no format", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    phalanx::module_surface{c_surface}.observe(observed.on("/a"));
+    const phalanx_command_decl command{"/a"};
+    const phalanx_payload payload{"x", 1, nullptr};
+
+    REQUIRE(c_surface.submit(c_surface.module, &command, &payload) == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].payload == bytes_of("x"));
+    REQUIRE(observed.reads[0].format.empty());
+}
+
+TEST_CASE("a null command is refused", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    phalanx::module_surface{c_surface}.observe(observed.on("/"));
+
+    REQUIRE(c_surface.submit(c_surface.module, nullptr, nullptr) == PHALANX_SUBMIT_REFUSED);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
+TEST_CASE("a payload with null data and a size is refused", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    phalanx::module_surface{c_surface}.observe(observed.on("/a"));
+    const phalanx_command_decl command{"/a"};
+    const phalanx_payload payload{nullptr, 4, "text/plain"};
+
+    REQUIRE(c_surface.submit(c_surface.module, &command, &payload) == PHALANX_SUBMIT_REFUSED);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
+TEST_CASE("a stopped instance refuses a command with a payload", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/a"));
+    instance.stop();
+
+    REQUIRE(surface.submit("/a", bytes_of("late"), "text/plain") ==
+            phalanx::submit_result::refused);
+    REQUIRE(observed.reads.empty());
+}
+
+namespace {
+
+// An observer that holds the worker until the test releases it, so the test
+// can act between submitting a command and its observers running.
+struct gate {
+    std::binary_semaphore open{0};
+
+    static void wait(const phalanx_command_surface* /*command*/, void* self) {
+        static_cast<gate*>(self)->open.acquire();
+    }
+};
+
+} // namespace
+
+TEST_CASE("the framework copies the payload, so the submitter may free its buffer at once",
+          "[instance]") {
+    phalanx::instance instance;
+    gate held;
+    reader observed;
+    const auto surface = connect(instance);
+    surface.observe({"/hold", PHALANX_STAGE_HANDLE, &gate::wait, &held, nullptr, nullptr, nullptr});
+    surface.observe(observed.on("/a"));
+    REQUIRE(surface.submit("/hold") == phalanx::submit_result::accepted);
+
+    auto buffer = std::make_unique<std::string>("original");
+    const auto bytes = std::as_bytes(std::span{buffer->data(), buffer->size()});
+    // CHECK, not REQUIRE, until the gate opens: a REQUIRE failing here would
+    // leave the worker waiting on the gate and the test hung.
+    CHECK(surface.submit("/a", bytes, buffer->c_str()) == phalanx::submit_result::accepted);
+    buffer->assign("changed!");
+    buffer.reset();
+    held.open.release();
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].payload == bytes_of("original"));
+    REQUIRE(observed.reads[0].format == "original");
+}
+
+TEST_CASE("a format of \"\" reads as no format, whatever the payload", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto surface = connect(instance);
+    surface.observe(observed.on("/a"));
+
+    REQUIRE(surface.submit("/a", bytes_of("data"), "") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].payload == bytes_of("data"));
+    REQUIRE(observed.reads[0].format.empty());
 }

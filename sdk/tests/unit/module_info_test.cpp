@@ -35,9 +35,10 @@ struct stub_surface {
     static void record_observer(void* self, const phalanx_observer_decl* observer) {
         static_cast<stub_surface*>(self)->observed = observer;
     }
-    static phalanx_submit_result record_submit(void* self, const char* path) {
+    static phalanx_submit_result record_submit(void* self, const phalanx_command_decl* command,
+                                               const phalanx_payload* /*payload*/) {
         auto& stub = *static_cast<stub_surface*>(self);
-        stub.submitted = path;
+        stub.submitted = command->path;
         return stub.answer;
     }
 };

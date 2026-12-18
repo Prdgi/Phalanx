@@ -6,6 +6,7 @@
 
 int phalanx_sdk_compiles_as_c(void);
 int phalanx_sdk_module_surface_works_in_c(void);
+int phalanx_sdk_command_surface_works_in_c(void);
 
 int phalanx_sdk_compiles_as_c(void) {
     phalanx_module_info info = {PHALANX_BOUNDARY_VERSION, "c-module", "0.0.1"};
@@ -16,9 +17,11 @@ static void record_observer(void* module, const phalanx_observer_decl* observer)
     *(phalanx_observer_decl*)module = *observer;
 }
 
-static phalanx_submit_result accept_all(void* module, const char* path) {
+static phalanx_submit_result accept_all(void* module, const phalanx_command_decl* command,
+                                        const phalanx_payload* payload) {
     (void)module;
-    (void)path;
+    (void)command;
+    (void)payload;
     return PHALANX_SUBMIT_ACCEPTED;
 }
 
@@ -28,6 +31,7 @@ int phalanx_sdk_module_surface_works_in_c(void) {
     phalanx_observer_decl registered = {NULL, PHALANX_STAGE_GATE, NULL, NULL, NULL, NULL, NULL};
     phalanx_module_surface surface = {NULL, record_observer, accept_all};
     phalanx_observer_decl observer = {"/a", PHALANX_STAGE_HANDLE, NULL, NULL, NULL, NULL, NULL};
+    phalanx_command_decl command = {"/a"};
     observer.observer_name = "first";
     observer.run_before = "second";
     observer.run_after = "zeroth";
@@ -39,5 +43,20 @@ int phalanx_sdk_module_surface_works_in_c(void) {
            strcmp(registered.observer_name, "first") == 0 &&
            strcmp(registered.run_before, "second") == 0 &&
            strcmp(registered.run_after, "zeroth") == 0 &&
-           surface.submit(surface.module, "/a") == PHALANX_SUBMIT_ACCEPTED;
+           surface.submit(surface.module, &command, NULL) == PHALANX_SUBMIT_ACCEPTED;
+}
+
+/* A C observer reads the payload and its format through the command surface
+ * the framework hands it. */
+int phalanx_sdk_command_surface_works_in_c(void) {
+    static const unsigned char bytes[] = {0x00, 0xff};
+    phalanx_payload payload = {bytes, sizeof bytes, "application/octet-stream"};
+    phalanx_command_surface surface = {NULL};
+    const unsigned char* read;
+    surface.payload = &payload;
+
+    read = (const unsigned char*)surface.payload->data;
+
+    return surface.payload->size == 2 && read[0] == 0x00 && read[1] == 0xff &&
+           strcmp(surface.payload->format, "application/octet-stream") == 0;
 }
