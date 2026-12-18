@@ -864,3 +864,40 @@ TEST_CASE("a well-formed path is accepted byte for byte", "[instance]") {
     // Only /chat/.. reaches /chat: case matters and ".." is not interpreted.
     REQUIRE(observed.runs == 1);
 }
+
+TEST_CASE("an observer on a malformed path is refused and never runs", "[instance]") {
+    const char* const path = GENERATE(from_range(malformed_paths));
+    phalanx::instance instance;
+    counter observed;
+    const auto surface = connect(instance);
+
+    REQUIRE(surface.observe(observed.on(path)) == phalanx::register_result::refused);
+    for (const char* const submitted : {"/", "/chat", "/chat/say"}) {
+        REQUIRE(surface.submit(submitted) == phalanx::submit_result::accepted);
+    }
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
+TEST_CASE("an observer with a null path is refused", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    const auto declared = observed.on(nullptr);
+
+    REQUIRE(c_surface.register_observer(c_surface.module, &declared) == PHALANX_REGISTER_REFUSED);
+    REQUIRE(phalanx::module_surface{c_surface}.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
+TEST_CASE("an observer on a well-formed path is accepted", "[instance]") {
+    const char* const path = GENERATE("/", "/a", "/chat/..", "/a-b_c.d~e");
+    phalanx::instance instance;
+    counter observed;
+    const auto surface = connect(instance);
+
+    REQUIRE(surface.observe(observed.on(path)) == phalanx::register_result::accepted);
+}

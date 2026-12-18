@@ -13,8 +13,10 @@ int phalanx_sdk_compiles_as_c(void) {
     return info.boundary_version;
 }
 
-static void record_observer(void* module, const phalanx_observer_decl* observer) {
+static phalanx_register_result record_observer(void* module,
+                                               const phalanx_observer_decl* observer) {
     *(phalanx_observer_decl*)module = *observer;
+    return PHALANX_REGISTER_ACCEPTED;
 }
 
 static phalanx_submit_result accept_all(void* module, const phalanx_command_decl* command,
@@ -37,9 +39,8 @@ int phalanx_sdk_module_surface_works_in_c(void) {
     observer.run_after = "zeroth";
     surface.module = &registered;
 
-    surface.register_observer(surface.module, &observer);
-
-    return registered.stage == PHALANX_STAGE_HANDLE &&
+    return surface.register_observer(surface.module, &observer) == PHALANX_REGISTER_ACCEPTED &&
+           registered.stage == PHALANX_STAGE_HANDLE &&
            strcmp(registered.observer_name, "first") == 0 &&
            strcmp(registered.run_before, "second") == 0 &&
            strcmp(registered.run_after, "zeroth") == 0 &&
