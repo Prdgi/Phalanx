@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstring>
 #include <deque>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
@@ -17,6 +18,7 @@
 #include <string>
 #include <string_view>
 #include <thread>
+#include <tuple>
 #include <type_traits>
 #include <utility>
 #include <vector>
@@ -44,7 +46,13 @@ struct ordering {
     name_id after;
 };
 
+// Built in place in the instance's list, its path copied from a pointer, so it
+// is never moved; see queued_command.
 struct observer {
+    observer(const char* observed_path, phalanx_stage observed_stage, observer_call to_call,
+             ordering declared_order)
+        : path{observed_path}, stage{observed_stage}, call{to_call}, order{declared_order} {}
+
     std::string path;
     phalanx_stage stage;
     observer_call call;
@@ -152,9 +160,6 @@ std::optional<phalanx_stage> declared_stage(const phalanx_observer_decl& observe
     }
     return std::nullopt;
 }
-
-// Null and "" both mean no name.
-std::string name_or_empty(const char* name) { return name == nullptr ? std::string{} : name; }
 
 // Whether either one's declarations put `first` before `second`.
 bool runs_before(const ordering& first, const ordering& second) noexcept {
@@ -285,7 +290,7 @@ class instance::state {
     struct module_record {
         state* owner;
         phalanx_module_surface surface;
-        std::map<std::string, name_id> names;
+        std::map<std::string, name_id, std::less<>> names;
     };
 
     static phalanx_register_result
@@ -293,7 +298,9 @@ class instance::state {
     static phalanx_submit_result submit(void* module, const phalanx_command_decl* command,
                                         const phalanx_payload* payload) noexcept;
 
-    name_id intern(module_record& module, std::string name);
+    void add_observer(module_record& module, const phalanx_observer_decl& declared,
+                      phalanx_stage stage);
+    name_id intern(module_record& module, const char* name);
     phalanx_submit_result enqueue(const char* path, const phalanx_payload* payload);
     bool next(queued_command& command);
     std::vector<observer_call> matching(const std::string& path, phalanx_stage stage);
@@ -304,7 +311,7 @@ class instance::state {
     std::mutex mutex_;
     std::condition_variable ready_;
     std::deque<queued_command> commands_;
-    std::vector<observer> observers_;
+    std::deque<observer> observers_;
     std::vector<std::unique_ptr<module_record>> modules_;
     name_id next_name_ = 0;
     bool stopping_ = false;
@@ -334,10 +341,10 @@ void instance::state::stop() {
     }
 }
 
-// Noexcept because it is called from C: failing to allocate ends the process
-// instead of unwinding into the module. The declaration is checked before
-// anything is copied, so a refused observer is never stored and never runs,
-// and its stage is read only through declared_stage.
+// Noexcept because it is called from C: an observer the framework cannot
+// allocate is refused instead of unwinding into the module. The declaration is
+// checked before anything is copied, so a refused observer is never stored and
+// never runs, and its stage is read only through declared_stage.
 phalanx_register_result
 instance::state::register_observer(void* module, const phalanx_observer_decl* declared) noexcept {
     if (module == nullptr || !well_formed(declared)) {
@@ -348,33 +355,45 @@ instance::state::register_observer(void* module, const phalanx_observer_decl* de
         return PHALANX_REGISTER_REFUSED;
     }
     auto& record = *static_cast<module_record*>(module);
-    auto& owner = *record.owner;
-    observer added{declared->path, *stage, {declared->run, declared->user_data}, {}};
-    auto name = name_or_empty(declared->observer_name);
-    auto before = name_or_empty(declared->run_before);
-    auto after = name_or_empty(declared->run_after);
-    const std::scoped_lock lock{owner.mutex_};
-    added.order.name = owner.intern(record, std::move(name));
-    added.order.before = owner.intern(record, std::move(before));
-    added.order.after = owner.intern(record, std::move(after));
-    owner.observers_.push_back(std::move(added));
-    return PHALANX_REGISTER_ACCEPTED;
+    try {
+        record.owner->add_observer(record, *declared, *stage);
+        return PHALANX_REGISTER_ACCEPTED;
+    } catch (const std::bad_alloc&) {
+        return PHALANX_REGISTER_REFUSED;
+    } catch (const std::length_error&) {
+        return PHALANX_REGISTER_REFUSED;
+    }
+}
+
+// Builds the observer in place in the list, under the lock, so that nothing is
+// moved after it is copied. If an allocation fails, the list is left as it
+// was; names already interned stay, naming no observer, which has no effect.
+void instance::state::add_observer(module_record& module, const phalanx_observer_decl& declared,
+                                   phalanx_stage stage) {
+    const std::scoped_lock lock{mutex_};
+    const ordering order{intern(module, declared.observer_name),
+                         intern(module, declared.run_before), intern(module, declared.run_after)};
+    observers_.emplace_back(declared.path, stage, observer_call{declared.run, declared.user_data},
+                            order);
 }
 
 // The id of one of a module's observer names, allocated on first use so a
-// declaration can name an observer registered later. A name with ':' is
-// reserved for naming another module's observers
+// declaration can name an observer registered later. Null and "" mean no name.
+// A name with ':' is reserved for naming another module's observers
 // (https://github.com/Prdgi/Phalanx_test_claude_2/issues/57), so it names no
-// observer. Called with the lock held.
-name_id instance::state::intern(module_record& module, std::string name) {
-    if (name.empty() || name.find(':') != std::string::npos) {
+// observer. A new name's key is built in place from the pointer, never moved.
+// Called with the lock held.
+name_id instance::state::intern(module_record& module, const char* name) {
+    const std::string_view text = name == nullptr ? std::string_view{} : std::string_view{name};
+    if (text.empty() || text.find(':') != std::string_view::npos) {
         return no_name;
     }
-    const auto [entry, added] = module.names.try_emplace(std::move(name), next_name_);
-    if (added) {
-        ++next_name_;
+    if (const auto found = module.names.find(text); found != module.names.end()) {
+        return found->second;
     }
-    return entry->second;
+    module.names.emplace(std::piecewise_construct, std::forward_as_tuple(text.data(), text.size()),
+                         std::forward_as_tuple(next_name_));
+    return next_name_++;
 }
 
 // Noexcept because it is called from C: a submission the framework cannot

@@ -65,3 +65,36 @@ SCENARIO("a command the framework cannot allocate is refused, and the module car
         }
     }
 }
+
+SCENARIO("an observer the framework cannot allocate is refused and never runs") {
+    GIVEN("an instance with a C module") {
+        phalanx::instance instance;
+        counting_module module;
+        const auto& c_surface = connect_c(instance);
+
+        WHEN("the module registers an observer while each allocation it needs fails in turn") {
+            const auto declared = module.observer(long_path);
+            const auto sweep = phalanx_tests::sweep_allocation_failures([&] {
+                return c_surface.register_observer(c_surface.module, &declared) ==
+                       PHALANX_REGISTER_ACCEPTED;
+            });
+
+            THEN("every attempt that runs out of memory is refused") {
+                REQUIRE(sweep.refused > 0);
+                REQUIRE(sweep.accepted_despite_failure == 0);
+            }
+
+            AND_WHEN("a command for its path is submitted") {
+                const phalanx_command_decl command{long_path};
+                REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) ==
+                        PHALANX_SUBMIT_ACCEPTED);
+                instance.stop();
+
+                THEN("only the attempt with memory to spare registered, so it runs once") {
+                    REQUIRE(sweep.accepted_in_the_end);
+                    REQUIRE(module.runs == 1);
+                }
+            }
+        }
+    }
+}
