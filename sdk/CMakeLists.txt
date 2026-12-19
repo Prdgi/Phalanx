@@ -14,6 +14,9 @@ if(PHALANX_BUILD_TESTS)
     phalanx_add_test_suite(sdk KIND unit
         SOURCES tests/unit/module_info_test.cpp tests/unit/command_test.cpp
             tests/unit/boundary_c_test.c
+            # Compile-time pins only: it fails to build when the C surface
+            # changes without a boundary version raise.
+            tests/unit/boundary_layout_test.cpp
         LINK phalanx::sdk)
 
     # Compile-fail probes: dropping the answer of observe or submit must not
