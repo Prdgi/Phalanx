@@ -728,6 +728,49 @@ TEST_CASE("a name refers only to observers of the declaring module", "[instance]
     REQUIRE(recording.order == std::vector<std::string>{"B", "A"});
 }
 
+TEST_CASE("a fully qualified name reaches another module's observer", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto other = connect(instance, "other");
+    const auto declaring = connect(instance, "declaring");
+    require_registered(other, recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+    require_registered(declaring, recording.on("/a", PHALANX_STAGE_HANDLE, "A", "Example:other:B"));
+
+    REQUIRE(declaring.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"A", "B"});
+}
+
+TEST_CASE("a fully qualified name of the declaring module is its bare name", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    require_registered(surface,
+                       recording.on("/a", PHALANX_STAGE_HANDLE, "A", nullptr, "Example:example:B"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"B", "A"});
+}
+
+TEST_CASE("a fully qualified name reaches a module that connects later", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto declaring = connect(instance, "declaring");
+    require_registered(declaring,
+                       recording.on("/a", PHALANX_STAGE_HANDLE, "A", nullptr, "Example:late:B"));
+    const auto late = connect(instance, "late");
+    require_registered(late, recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+
+    REQUIRE(declaring.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"B", "A"});
+}
+
 TEST_CASE("names are copied when an observer registers", "[instance]") {
     constexpr auto long_name = "a-name-too-long-for-any-small-string-buffer-so-it-is-on-the-heap";
     recorder recording; // Before the instance, so it outlives the worker.
