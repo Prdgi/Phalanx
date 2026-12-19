@@ -59,7 +59,8 @@ class module_surface {
      * @param observer The observer, declared as plain data. The framework copies it.
      * Refused if its function is null, its path is not valid (see
      * phalanx_command_decl::path) or its stage is not valid (see
-     * phalanx_observer_decl::stage).
+     * phalanx_observer_decl::stage). Also refused, never thrown, when the
+     * framework runs out of memory.
      * @return Whether the observer was registered.
      */
     [[nodiscard]] register_result observe(const phalanx_observer_decl& observer) const {
@@ -72,7 +73,8 @@ class module_surface {
      *
      * The framework copies the path, payload and format before returning.
      * @param path The command's path, such as "/a". Refused if not valid; see
-     * phalanx_command_decl::path.
+     * phalanx_command_decl::path. Also refused, never thrown, when the
+     * framework runs out of memory.
      * @param payload The command's payload; empty by default.
      * @param format The payload's format, such as "application/json", or null
      * or "" for none.

@@ -194,8 +194,8 @@ typedef struct phalanx_observer_decl {
  */
 typedef enum phalanx_submit_result {
     PHALANX_SUBMIT_ACCEPTED, /**< @brief Queued for processing. */
-    PHALANX_SUBMIT_REFUSED,  /**< @brief Not queued, for example because the instance stopped or
-                                the module handle is null. */
+    PHALANX_SUBMIT_REFUSED,  /**< @brief Not queued, for example because the instance stopped,
+                                the module handle is null or memory ran out. */
 } phalanx_submit_result;
 
 /**
@@ -204,12 +204,17 @@ typedef enum phalanx_submit_result {
 typedef enum phalanx_register_result {
     PHALANX_REGISTER_ACCEPTED, /**< @brief Registered. */
     PHALANX_REGISTER_REFUSED,  /**< @brief Not registered, for example for a null module handle,
-                                  a null function, an invalid path or an invalid stage. */
+                                  a null function, an invalid path, an invalid stage or
+                                  because memory ran out. */
 } phalanx_register_result;
 
 /**
  * @brief The module surface: what a connected module uses to reach its
  * instance. Each connection gets its own.
+ *
+ * Its functions never throw, so no C++ exception ever reaches the module. A
+ * call the framework cannot complete for lack of memory is refused, and leaves
+ * nothing registered or queued.
  */
 typedef struct phalanx_module_surface {
     /**
