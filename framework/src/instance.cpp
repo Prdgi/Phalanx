@@ -360,9 +360,11 @@ instance::state::register_observer(void* module, const phalanx_observer_decl* de
         return PHALANX_REGISTER_ACCEPTED;
     } catch (const std::bad_alloc&) {
         return PHALANX_REGISTER_REFUSED;
+        // GCOVR_EXCL_START: needs more names or observers than a std::map or std::deque can hold
     } catch (const std::length_error&) {
         return PHALANX_REGISTER_REFUSED;
     }
+    // GCOVR_EXCL_STOP
 }
 
 // Builds the observer in place in the list, under the lock, so that nothing is

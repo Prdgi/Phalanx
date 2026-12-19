@@ -40,9 +40,10 @@ bool failing_allocations::failed() const noexcept { return this_thread.failed; }
 
 } // namespace phalanx_tests
 
-// The replacements every other form of operator new and delete falls back on
-// by default, so allocations and frees stay paired. Built on malloc and free
-// because they are what the default ones wrap.
+// Every unaligned form of operator new and delete is replaced, all on malloc
+// and free, so allocations and frees stay paired even where a sanitizer
+// runtime supplies the forms a test executable leaves out. The aligned forms
+// keep their defaults, which pair with each other.
 void* operator new(std::size_t size) {
     if (this_thread.limited) {
         if (this_thread.remaining == 0) {
@@ -64,6 +65,30 @@ void operator delete(void* block) noexcept {
     std::free(block); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
 }
 
-void operator delete(void* block, std::size_t /*size*/) noexcept {
-    std::free(block); // NOLINT(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
+void operator delete(void* block, std::size_t /*size*/) noexcept { operator delete(block); }
+
+void* operator new(std::size_t size, const std::nothrow_t& /*tag*/) noexcept {
+    try {
+        return operator new(size);
+    } catch (const std::bad_alloc&) {
+        return nullptr;
+    }
+}
+
+void operator delete(void* block, const std::nothrow_t& /*tag*/) noexcept {
+    operator delete(block);
+}
+
+void* operator new[](std::size_t size) { return operator new(size); }
+
+void* operator new[](std::size_t size, const std::nothrow_t& tag) noexcept {
+    return operator new(size, tag);
+}
+
+void operator delete[](void* block) noexcept { operator delete(block); }
+
+void operator delete[](void* block, std::size_t /*size*/) noexcept { operator delete(block); }
+
+void operator delete[](void* block, const std::nothrow_t& /*tag*/) noexcept {
+    operator delete(block);
 }

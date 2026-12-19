@@ -17,6 +17,7 @@ class failing_allocations {
   public:
     /// @param succeeding How many allocations succeed before they start to fail.
     explicit failing_allocations(std::size_t succeeding) noexcept;
+    /// Lets every allocation on the calling thread succeed again.
     ~failing_allocations();
     failing_allocations(const failing_allocations&) = delete;
     failing_allocations& operator=(const failing_allocations&) = delete;

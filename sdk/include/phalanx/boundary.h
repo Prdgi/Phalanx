@@ -228,7 +228,7 @@ typedef struct phalanx_module_surface {
     /**
      * @brief Registers an observer. The framework copies @p observer.
      * @param module This surface's own #module handle. Refused if null; any
-     * other value is undefined behaviour.
+     * value other than this surface's own handle is undefined behaviour.
      * @param observer The observer to register. Refused if null, if its
      * function is null, if its path is not valid (see
      * phalanx_command_decl::path), or if its stage is not valid (see
@@ -238,13 +238,15 @@ typedef struct phalanx_module_surface {
     phalanx_register_result (*register_observer)(void* module,
                                                  const phalanx_observer_decl* observer);
     /**
-     * @brief Submits a command. Never blocks.
+     * @brief Submits a command. Never waits for it to be processed.
      *
      * The framework copies the command and its payload before returning, so
      * the caller's buffers need stay valid only during the call, and the
-     * caller still owns them.
+     * caller still owns them. The copy is made while the instance's queue is
+     * locked, so a call may wait briefly while another module's command is
+     * copied.
      * @param module This surface's own #module handle. Refused if null; any
-     * other value is undefined behaviour.
+     * value other than this surface's own handle is undefined behaviour.
      * @param command The command. Refused if null, or if its path is not
      * valid; see phalanx_command_decl::path.
      * @param payload The command's payload, or null for an empty payload with

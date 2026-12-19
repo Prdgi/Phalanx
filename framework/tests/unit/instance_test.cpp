@@ -788,6 +788,23 @@ TEST_CASE("a payload with null data and a size is refused", "[instance]") {
     REQUIRE(observed.runs == 0);
 }
 
+TEST_CASE("a payload larger than the framework can hold is refused", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/"));
+    const phalanx_command_decl command{"/a"};
+    const std::string bytes(1, 'x');
+    // One byte more than a std::string can hold. Copying it fails with
+    // std::length_error before a byte is read, so the size need not be real.
+    const phalanx_payload payload{bytes.data(), std::string{}.max_size() + 1, nullptr};
+
+    REQUIRE(c_surface.submit(c_surface.module, &command, &payload) == PHALANX_SUBMIT_REFUSED);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
 TEST_CASE("a stopped instance refuses a command with a payload", "[instance]") {
     phalanx::instance instance;
     reader observed;
