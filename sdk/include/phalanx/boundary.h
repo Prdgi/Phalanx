@@ -9,6 +9,7 @@
 #define PHALANX_BOUNDARY_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -17,19 +18,32 @@ extern "C" {
 /**
  * @brief The boundary version this SDK describes.
  *
- * Raised only when the C surface changes. A module declares the boundary
- * version it was built against, and the framework refuses versions it does not
- * support. While Phalanx is pre-release, the surface may still change without
- * a raise.
+ * A module declares the boundary version it was built against, and the
+ * framework refuses every version but its own. Raised on every change to this
+ * surface that a module built against the older header could notice: a field
+ * added, removed, reordered or retyped, a function signature changed, or an
+ * enumerator's value or meaning changed. Pre-release included. See
+ * docs/adr/0003-every-change-to-the-c-surface-raises-the-boundary-version.md.
+ *
+ * Never changes, in any version, so that the framework can always read the
+ * version before anything else: phalanx_module_info::boundary_version is the
+ * first field of phalanx_module_info and an int32_t.
  */
-#define PHALANX_BOUNDARY_VERSION 1
+#define PHALANX_BOUNDARY_VERSION 2
 
 /**
  * @brief What a module declares about itself when it connects.
+ *
+ * Changing it raises #PHALANX_BOUNDARY_VERSION, except that its first field
+ * never changes.
  */
 typedef struct phalanx_module_info {
-    /** @brief The boundary version the module was built against. */
-    int boundary_version;
+    /**
+     * @brief The boundary version the module was built against: always
+     * #PHALANX_BOUNDARY_VERSION, never a literal. Always the first field, and
+     * always an int32_t, whatever the version.
+     */
+    int32_t boundary_version;
     /** @brief The module's name, unique within an instance. Never null. */
     const char* name;
     /** @brief The module's own version, such as "1.2.0". Never null. */

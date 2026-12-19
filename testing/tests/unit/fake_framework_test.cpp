@@ -21,7 +21,8 @@ TEST_CASE("fake_framework refuses a second module with the same name", "[fake]")
 
 TEST_CASE("fake_framework refuses another boundary version", "[fake]") {
     phalanx::testing::fake_framework framework;
-    const phalanx_module_info info{PHALANX_BOUNDARY_VERSION + 1, "example", "1.0.0"};
+    const auto version = GENERATE(PHALANX_BOUNDARY_VERSION - 1, PHALANX_BOUNDARY_VERSION + 1);
+    const phalanx_module_info info{version, "example", "1.0.0"};
 
     REQUIRE_FALSE(framework.connect(info));
 }

@@ -6,6 +6,7 @@
 
 #include <phalanx/boundary.h>
 
+#include <cstdint>
 #include <string_view>
 
 namespace phalanx {
@@ -24,7 +25,7 @@ std::string_view framework_version() noexcept;
  * @param version A boundary version a module declares.
  * @return Whether this framework accepts modules built against @p version.
  */
-bool supports_boundary_version(int version) noexcept;
+bool supports_boundary_version(std::int32_t version) noexcept;
 
 /**
  * @brief Checks a module's declaration before it connects.
