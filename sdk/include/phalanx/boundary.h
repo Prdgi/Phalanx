@@ -52,6 +52,8 @@ typedef struct phalanx_module_info {
 
 /**
  * @brief The stages of command processing, in the order they run.
+ *
+ * Changing an enumerator raises #PHALANX_BOUNDARY_VERSION.
  */
 typedef enum phalanx_stage {
     PHALANX_STAGE_GATE,     /**< @brief Permission checks. */
@@ -65,7 +67,7 @@ typedef enum phalanx_stage {
  * submitter set. The framework conveys both without interpreting either.
  *
  * Fields are only ever appended, so that the struct can grow without moving
- * the ones already here.
+ * the ones already here, and each change raises #PHALANX_BOUNDARY_VERSION.
  */
 typedef struct phalanx_payload {
     /**
@@ -87,7 +89,7 @@ typedef struct phalanx_payload {
  * @brief A command as a module submits it, apart from its payload.
  *
  * Fields are only ever appended, so that the struct can grow without moving
- * the ones already here.
+ * the ones already here, and each change raises #PHALANX_BOUNDARY_VERSION.
  */
 typedef struct phalanx_command_decl {
     /**
@@ -113,7 +115,7 @@ typedef struct phalanx_command_decl {
  * read-only, and valid only during the observer's call; an observer that needs
  * the data later copies it. Writing through it, for example by casting away
  * const, breaks this contract: every observer of a command reads the same
- * bytes.
+ * bytes. Changing it raises #PHALANX_BOUNDARY_VERSION all the same.
  */
 typedef struct phalanx_command_surface {
     /** @brief The command's payload, exactly as it was submitted. Never null. */
@@ -134,6 +136,8 @@ typedef void (*phalanx_observer_fn)(const phalanx_command_surface* command, void
 
 /**
  * @brief An observer, declared as plain data.
+ *
+ * Changing it raises #PHALANX_BOUNDARY_VERSION.
  */
 typedef struct phalanx_observer_decl {
     /**
@@ -205,6 +209,8 @@ typedef struct phalanx_observer_decl {
 
 /**
  * @brief Whether the framework took a submitted command.
+ *
+ * Changing an enumerator raises #PHALANX_BOUNDARY_VERSION.
  */
 typedef enum phalanx_submit_result {
     PHALANX_SUBMIT_ACCEPTED, /**< @brief Queued for processing. */
@@ -214,6 +220,8 @@ typedef enum phalanx_submit_result {
 
 /**
  * @brief Whether the framework took a registered observer.
+ *
+ * Changing an enumerator raises #PHALANX_BOUNDARY_VERSION.
  */
 typedef enum phalanx_register_result {
     PHALANX_REGISTER_ACCEPTED, /**< @brief Registered. */
@@ -228,7 +236,8 @@ typedef enum phalanx_register_result {
  *
  * Its functions never throw, so no C++ exception ever reaches the module. A
  * call the framework cannot complete for lack of memory is refused, and leaves
- * nothing registered or queued.
+ * nothing registered or queued. Changing it, a function's signature included,
+ * raises #PHALANX_BOUNDARY_VERSION.
  */
 typedef struct phalanx_module_surface {
     /**
