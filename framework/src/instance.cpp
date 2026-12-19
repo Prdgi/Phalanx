@@ -132,11 +132,42 @@ bool well_formed(const phalanx_command_decl* command, const phalanx_payload* pay
            (payload == nullptr || payload->data != nullptr || payload->size == 0);
 }
 
-// A registration declares an observer at a valid path with a function to run.
-// The declaration is checked before it is read, so a null one is never
-// dereferenced, and the worker never calls a null function.
+bool absent(const char* text) noexcept { return text == nullptr || *text == '\0'; }
+
+// Null or "" for none, or else a valid name.
+bool valid_optional_name(const char* name) noexcept { return absent(name) || valid_name(name); }
+
+// Whether text is exactly three valid names joined by ':', as in
+// "Phalanx:module-manager:start".
+bool fully_qualified(std::string_view text) noexcept {
+    std::size_t parts = 0;
+    for (std::size_t start = 0;; ++parts) {
+        const auto end = std::min(text.find(':', start), text.size());
+        const auto part = text.substr(start, end - start);
+        if (part.empty() || !std::ranges::all_of(part, unreserved)) {
+            return false;
+        }
+        if (end == text.size()) {
+            return parts == 2;
+        }
+        start = end + 1;
+    }
+}
+
+// Null or "" for none, a bare name in the declaring module, or
+// "provider:module:observer" for an observer of any module.
+bool valid_reference(const char* reference) noexcept {
+    return absent(reference) || valid_name(reference) || fully_qualified(reference);
+}
+
+// A registration declares an observer at a valid path with a function to run,
+// and only valid names. The declaration is checked before it is read, so a null
+// one is never dereferenced, and the worker never calls a null function; it is
+// checked before anything is locked or copied, so a refusal leaves nothing.
 bool well_formed(const phalanx_observer_decl* observer) noexcept {
-    return observer != nullptr && observer->run != nullptr && valid_path(observer->path);
+    return observer != nullptr && observer->run != nullptr && valid_path(observer->path) &&
+           valid_optional_name(observer->observer_name) && valid_reference(observer->run_before) &&
+           valid_reference(observer->run_after);
 }
 
 // The declared stage, or nothing when it is none of the stages. A module built

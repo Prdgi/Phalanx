@@ -35,9 +35,9 @@ struct counting_module {
 };
 
 // A module that records a label for each of its observers as it runs, so a
-// test can see the order they ran in. Each observer is named by its label. Each
-// observer gets its own entry, kept in a deque so the address handed over as
-// user data never moves.
+// test can see the order they ran in. Each observer is named by its label,
+// unless it is only labelled. Each observer gets its own entry, kept in a
+// deque so the address handed over as user data never moves.
 struct recording_module {
     struct observed {
         recording_module* owner;
@@ -62,9 +62,18 @@ struct recording_module {
                                  run_after}) == phalanx::register_result::accepted);
     }
 
-    // A Handle observer, labelled with its path.
+    // An observer with no name, for a label that is not a valid name, such as
+    // one with a space or a '/'.
+    void labelled(phalanx::module_surface surface, const char* path, phalanx_stage stage,
+                  const char* label) {
+        auto& entry = observers.emplace_back(observed{this, path, label});
+        REQUIRE(surface.observe({entry.path.c_str(), stage, &record, &entry, nullptr, nullptr,
+                                 nullptr}) == phalanx::register_result::accepted);
+    }
+
+    // A Handle observer with no name, labelled with its path.
     void observe(phalanx::module_surface surface, const char* path) {
-        observe(surface, path, PHALANX_STAGE_HANDLE, path);
+        labelled(surface, path, PHALANX_STAGE_HANDLE, path);
     }
 };
 
@@ -224,8 +233,8 @@ SCENARIO("stage order outranks path depth") {
         recording_module module; // Before the instance, so it outlives the worker.
         phalanx::instance instance;
         const auto surface = connect(instance);
-        module.observe(surface, "/chat", PHALANX_STAGE_HANDLE, "Handle /chat");
-        module.observe(surface, "/chat/say", PHALANX_STAGE_GATE, "Gate /chat/say");
+        module.labelled(surface, "/chat", PHALANX_STAGE_HANDLE, "Handle /chat");
+        module.labelled(surface, "/chat/say", PHALANX_STAGE_GATE, "Gate /chat/say");
 
         WHEN("a command for /chat/say is submitted") {
             REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
@@ -478,6 +487,41 @@ SCENARIO("an observer with an out-of-range stage is refused and never runs") {
                     REQUIRE(module.runs == 1);
                     REQUIRE(refused_module.runs == 0);
                 }
+            }
+        }
+    }
+}
+
+SCENARIO("an observer whose name contains ':' is refused and never runs") {
+    GIVEN("an instance with a module") {
+        phalanx::instance instance;
+        counting_module module;
+        const auto surface = connect(instance);
+
+        WHEN("the module registers an observer on /a named \"chat:say\"") {
+            const auto result =
+                surface.observe({"/a", PHALANX_STAGE_HANDLE, &counting_module::count, &module,
+                                 "chat:say", nullptr, nullptr});
+
+            THEN("the framework refuses it, and a command for /a never reaches it") {
+                REQUIRE(result == phalanx::register_result::refused);
+                REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+                instance.stop();
+                REQUIRE(module.runs == 0);
+            }
+        }
+
+        WHEN("the module registers an observer that runs after \"chat:log\"") {
+            const auto result =
+                surface.observe({"/a", PHALANX_STAGE_HANDLE, &counting_module::count, &module,
+                                 nullptr, nullptr, "chat:log"});
+
+            THEN("the framework refuses it, because a reference is a bare name or "
+                 "provider:module:observer") {
+                REQUIRE(result == phalanx::register_result::refused);
+                REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+                instance.stop();
+                REQUIRE(module.runs == 0);
             }
         }
     }

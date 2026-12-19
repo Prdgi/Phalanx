@@ -68,8 +68,8 @@ A module declares an observer by filling a `phalanx_observer_decl` and passing i
 - `stage`: the stage the observer runs in: `PHALANX_STAGE_GATE`, `PHALANX_STAGE_PREPARE`, `PHALANX_STAGE_HANDLE` or `PHALANX_STAGE_CONCLUDE`.
 - `run`: the function to run. It runs on the instance's worker thread, not on the thread that submitted the command.
 - `user_data`: passed back unchanged to `run`. What it points to must outlive the instance.
-- `observer_name`: the observer's name, or null or `""` for none. It is unique within the module, and never contains `:`, which is reserved for naming another module's observers.
-- `run_before` and `run_after`: the name of another observer of the same module that this one runs before or after, or null or `""` for none. A declaration applies only to observers on the same path in the same stage, and naming no such observer has no effect.
+- `observer_name`: the observer's name, or null or `""` for none. It follows the same rule as a module name, so it never contains `:`. Several observers of one module may share a name; a declaration that names it then applies to all of them.
+- `run_before` and `run_after`: the observer this one runs before or after, or null or `""` for none. A bare name, such as `store`, means observers of the same module with that name; a fully qualified name, `provider:module:observer` such as `Phalanx:module-manager:check`, means observers of that module. Anything else, such as `module-manager:check`, is refused. A declaration applies only to observers on the same path in the same stage, and naming no such observer has no effect.
 
 For each command, the observers it reaches run in this order:
 
@@ -104,7 +104,7 @@ if (log_answer == phalanx::register_result::refused ||
 
 A command sent to `/chat/say` runs `check` (Gate), then `store`, then `log` (both Handle).
 
-`observe` returns `register_result::refused`, and `register_observer` returns `PHALANX_REGISTER_REFUSED`, when the observer's function is null, its path is not valid, or its stage is not one of the four. From C, a null declaration is refused too. A refused observer never runs.
+`observe` returns `register_result::refused`, and `register_observer` returns `PHALANX_REGISTER_REFUSED`, when the observer's function is null, its path is not valid, its stage is not one of the four, its name is not valid, or a `run_before` or `run_after` reference is neither a name nor `provider:module:observer`. From C, a null declaration is refused too. A refused observer never runs.
 
 ## Building
 

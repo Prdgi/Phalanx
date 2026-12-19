@@ -63,8 +63,11 @@ class module_surface {
      * run-after declarations give, and otherwise in the order they registered.
      * @param observer The observer, declared as plain data. The framework copies it.
      * Refused if its function is null, its path is not valid (see
-     * phalanx_command_decl::path) or its stage is not valid (see
-     * phalanx_observer_decl::stage). Also refused, never thrown, when the
+     * phalanx_command_decl::path), its stage is not valid (see
+     * phalanx_observer_decl::stage), its name is not valid (see
+     * phalanx_observer_decl::observer_name), or a run-before or run-after
+     * reference is neither a valid name nor provider:module:observer (see
+     * phalanx_observer_decl::run_before). Also refused, never thrown, when the
      * framework runs out of memory.
      * @return Whether the observer was registered.
      */
