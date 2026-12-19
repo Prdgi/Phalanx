@@ -9,6 +9,7 @@
 #define PHALANX_BOUNDARY_H
 
 #include <stddef.h>
+#include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -17,19 +18,34 @@ extern "C" {
 /**
  * @brief The boundary version this SDK describes.
  *
- * Raised only when the C surface changes. A module declares the boundary
- * version it was built against, and the framework refuses versions it does not
- * support. While Phalanx is pre-release, the surface may still change without
- * a raise.
+ * A module declares the boundary version it was built against, and the
+ * framework refuses every version but its own. Raised on every change to this
+ * surface that a module built against the older header could notice: a field
+ * added, removed, reordered or retyped, a function signature changed, or an
+ * enumerator's value or meaning changed. Pre-release included. See
+ * docs/adr/0003-every-change-to-the-c-surface-raises-the-boundary-version.md.
+ *
+ * Never changes, in any version, so that the framework can always read the
+ * version before anything else: phalanx_module_info::boundary_version is the
+ * first field of phalanx_module_info and an int32_t; a module's entry point
+ * `phalanx_module_info_<id>(void)` returns `const phalanx_module_info*`; and
+ * the framework checks the version before it reads any other field.
  */
-#define PHALANX_BOUNDARY_VERSION 1
+#define PHALANX_BOUNDARY_VERSION 2
 
 /**
  * @brief What a module declares about itself when it connects.
+ *
+ * Changing it raises #PHALANX_BOUNDARY_VERSION, except that its first field
+ * never changes.
  */
 typedef struct phalanx_module_info {
-    /** @brief The boundary version the module was built against. */
-    int boundary_version;
+    /**
+     * @brief The boundary version the module was built against: always
+     * #PHALANX_BOUNDARY_VERSION, never a literal. Always the first field, and
+     * always an int32_t, whatever the version.
+     */
+    int32_t boundary_version;
     /** @brief The module's name, unique within an instance. Never null. */
     const char* name;
     /** @brief The module's own version, such as "1.2.0". Never null. */
@@ -38,6 +54,8 @@ typedef struct phalanx_module_info {
 
 /**
  * @brief The stages of command processing, in the order they run.
+ *
+ * Changing an enumerator raises #PHALANX_BOUNDARY_VERSION.
  */
 typedef enum phalanx_stage {
     PHALANX_STAGE_GATE,     /**< @brief Permission checks. */
@@ -51,7 +69,7 @@ typedef enum phalanx_stage {
  * submitter set. The framework conveys both without interpreting either.
  *
  * Fields are only ever appended, so that the struct can grow without moving
- * the ones already here.
+ * the ones already here, and each change raises #PHALANX_BOUNDARY_VERSION.
  */
 typedef struct phalanx_payload {
     /**
@@ -73,7 +91,7 @@ typedef struct phalanx_payload {
  * @brief A command as a module submits it, apart from its payload.
  *
  * Fields are only ever appended, so that the struct can grow without moving
- * the ones already here.
+ * the ones already here, and each change raises #PHALANX_BOUNDARY_VERSION.
  */
 typedef struct phalanx_command_decl {
     /**
@@ -99,7 +117,7 @@ typedef struct phalanx_command_decl {
  * read-only, and valid only during the observer's call; an observer that needs
  * the data later copies it. Writing through it, for example by casting away
  * const, breaks this contract: every observer of a command reads the same
- * bytes.
+ * bytes. Changing it raises #PHALANX_BOUNDARY_VERSION all the same.
  */
 typedef struct phalanx_command_surface {
     /** @brief The command's payload, exactly as it was submitted. Never null. */
@@ -120,6 +138,8 @@ typedef void (*phalanx_observer_fn)(const phalanx_command_surface* command, void
 
 /**
  * @brief An observer, declared as plain data.
+ *
+ * Changing it raises #PHALANX_BOUNDARY_VERSION.
  */
 typedef struct phalanx_observer_decl {
     /**
@@ -191,6 +211,8 @@ typedef struct phalanx_observer_decl {
 
 /**
  * @brief Whether the framework took a submitted command.
+ *
+ * Changing an enumerator raises #PHALANX_BOUNDARY_VERSION.
  */
 typedef enum phalanx_submit_result {
     PHALANX_SUBMIT_ACCEPTED, /**< @brief Queued for processing. */
@@ -200,6 +222,8 @@ typedef enum phalanx_submit_result {
 
 /**
  * @brief Whether the framework took a registered observer.
+ *
+ * Changing an enumerator raises #PHALANX_BOUNDARY_VERSION.
  */
 typedef enum phalanx_register_result {
     PHALANX_REGISTER_ACCEPTED, /**< @brief Registered. */
@@ -214,7 +238,8 @@ typedef enum phalanx_register_result {
  *
  * Its functions never throw, so no C++ exception ever reaches the module. A
  * call the framework cannot complete for lack of memory is refused, and leaves
- * nothing registered or queued.
+ * nothing registered or queued. Changing it, a function's signature included,
+ * raises #PHALANX_BOUNDARY_VERSION.
  */
 typedef struct phalanx_module_surface {
     /**

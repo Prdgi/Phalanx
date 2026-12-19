@@ -7,12 +7,13 @@
 #include <phalanx/boundary.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <span>
 
 namespace phalanx {
 
 /// The boundary version this SDK describes; see #PHALANX_BOUNDARY_VERSION.
-inline constexpr int boundary_version = PHALANX_BOUNDARY_VERSION;
+inline constexpr std::int32_t boundary_version = PHALANX_BOUNDARY_VERSION;
 
 /**
  * @brief Builds the declaration a module makes when it connects, stamped with

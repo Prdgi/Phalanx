@@ -27,6 +27,8 @@ extern "C" const phalanx_module_info* phalanx_module_info_my_module(void) {
 }
 ```
 
+`make_module_info` stamps the boundary version the SDK describes. A C module fills `boundary_version` from `PHALANX_BOUNDARY_VERSION`, never a number written by hand. Every change to the C surface raises that version, and the framework refuses every version but its own, so a module built separately is rebuilt against the new SDK after each raise ([ADR 0003](../adr/0003-every-change-to-the-c-surface-raises-the-boundary-version.md)).
+
 ## Submitting and reading a command
 
 A module submits a command with a path, a payload and the payload's format tag. The framework copies all three before `submit` returns, so the module may reuse or free its buffers at once:

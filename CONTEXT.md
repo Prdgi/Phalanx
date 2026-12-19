@@ -29,7 +29,7 @@ A unit of functionality that provides one or more observers, and may pass comman
 _Avoid_: Plugin, component, extension, adaptor
 
 **Boundary version**:
-The version of the stable C surface a module was built against, which the module declares when it connects and the framework refuses if it does not support it. Compiled-in and loaded modules alike reach the framework through this surface, by way of a C++ wrapper.
+The version of the stable C surface a module was built against, raised on every change to that surface, which the module declares when it connects and the framework refuses if it does not support it. Compiled-in and loaded modules alike reach the framework through this surface, by way of a C++ wrapper.
 _Avoid_: ABI version, API level, plugin version
 
 **Core module**:

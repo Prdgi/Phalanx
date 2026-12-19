@@ -1,4 +1,5 @@
 #include <phalanx/framework.hpp>
+#include <phalanx/instance.hpp>
 #include <phalanx/module.hpp>
 
 #include <catch2/catch_test_macros.hpp>
@@ -24,6 +25,27 @@ SCENARIO("a module declares the boundary version it was built against") {
 
             THEN("the framework refuses it") {
                 REQUIRE(result == phalanx::connect_result::unsupported_boundary);
+            }
+        }
+    }
+}
+
+SCENARIO("a module built before the C surface last changed is refused") {
+    // Boundary version 1 spanned several layouts, such as observer
+    // declarations of four and of seven fields and two submit signatures;
+    // none of them matches this surface.
+    GIVEN("a module that declares boundary version 1") {
+        const phalanx_module_info info{1, "example", "1.0.0"};
+
+        WHEN("it connects to an instance") {
+            phalanx::instance instance;
+            const auto connection = instance.connect(info);
+
+            THEN("the framework refuses it and hands it no module surface") {
+                REQUIRE(phalanx::check_module(info) ==
+                        phalanx::connect_result::unsupported_boundary);
+                REQUIRE(connection.result == phalanx::connect_result::unsupported_boundary);
+                REQUIRE(connection.surface == nullptr);
             }
         }
     }

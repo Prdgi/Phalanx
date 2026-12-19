@@ -4,7 +4,9 @@ namespace phalanx {
 
 std::string_view framework_version() noexcept { return PHALANX_FRAMEWORK_VERSION; }
 
-bool supports_boundary_version(int version) noexcept { return version == PHALANX_BOUNDARY_VERSION; }
+bool supports_boundary_version(std::int32_t version) noexcept {
+    return version == PHALANX_BOUNDARY_VERSION;
+}
 
 connect_result check_module(const phalanx_module_info& info) noexcept {
     if (!supports_boundary_version(info.boundary_version)) {
