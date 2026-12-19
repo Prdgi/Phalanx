@@ -3,7 +3,10 @@
 // version (docs/adr/0003-every-change-to-the-c-surface-raises-the-boundary-version.md).
 // Each struct is compared field by field with a mirror holding the fields it
 // had at this version: a field removed fails to compile, one retyped fails its
-// type pin, one reordered fails its offset pin and one added fails the size pin.
+// type pin, one reordered fails its offset pin and one added fails the field
+// count pin, even where it fits in padding and leaves the size alone. Each enum
+// is switched over without a default, so an enumerator added fails -Wswitch, and
+// each enumerator's value is pinned.
 // The pins compare with the mirror, never with byte counts, so they hold on
 // every platform.
 #include <phalanx/boundary.h>
@@ -11,6 +14,12 @@
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
+#include <utility>
+
+#ifdef _MSC_VER
+// MSVC's own warning for a switch missing an enumerator is off by default.
+#pragma warning(error : 4062)
+#endif
 
 // Never changes, whatever the version, so that the framework can always read
 // the version before anything else.
@@ -22,12 +31,29 @@ static_assert(PHALANX_BOUNDARY_VERSION == 2,
 
 namespace {
 
+// Converts to any field type, so that brace-initialising a struct with N of
+// them compiles exactly when it has at least N fields.
+struct any_field {
+    template <typename T> operator T() const; // NOLINT(google-explicit-constructor)
+};
+
+template <typename T, std::size_t... I>
+constexpr bool accepts(std::index_sequence<I...> /*unused*/) {
+    return requires { T{(static_cast<void>(I), any_field{})...}; };
+}
+
+// Whether the struct T has exactly N fields.
+template <typename T, std::size_t N>
+constexpr bool has_fields =
+    accepts<T>(std::make_index_sequence<N>{}) && !accepts<T>(std::make_index_sequence<N + 1>{});
+
 struct module_info_v2 {
     std::int32_t boundary_version;
     const char* name;
     const char* version;
 };
 static_assert(sizeof(phalanx_module_info) == sizeof(module_info_v2));
+static_assert(has_fields<phalanx_module_info, 3> && has_fields<module_info_v2, 3>);
 static_assert(std::is_same_v<decltype(phalanx_module_info::name), decltype(module_info_v2::name)>);
 static_assert(offsetof(phalanx_module_info, name) == offsetof(module_info_v2, name));
 static_assert(
@@ -40,6 +66,7 @@ struct payload_v2 {
     const char* format;
 };
 static_assert(sizeof(phalanx_payload) == sizeof(payload_v2));
+static_assert(has_fields<phalanx_payload, 3> && has_fields<payload_v2, 3>);
 static_assert(std::is_same_v<decltype(phalanx_payload::data), decltype(payload_v2::data)>);
 static_assert(offsetof(phalanx_payload, data) == offsetof(payload_v2, data));
 static_assert(std::is_same_v<decltype(phalanx_payload::size), decltype(payload_v2::size)>);
@@ -51,6 +78,7 @@ struct command_decl_v2 {
     const char* path;
 };
 static_assert(sizeof(phalanx_command_decl) == sizeof(command_decl_v2));
+static_assert(has_fields<phalanx_command_decl, 1> && has_fields<command_decl_v2, 1>);
 static_assert(
     std::is_same_v<decltype(phalanx_command_decl::path), decltype(command_decl_v2::path)>);
 static_assert(offsetof(phalanx_command_decl, path) == offsetof(command_decl_v2, path));
@@ -59,6 +87,7 @@ struct command_surface_v2 {
     const phalanx_payload* payload;
 };
 static_assert(sizeof(phalanx_command_surface) == sizeof(command_surface_v2));
+static_assert(has_fields<phalanx_command_surface, 1> && has_fields<command_surface_v2, 1>);
 static_assert(std::is_same_v<decltype(phalanx_command_surface::payload),
                              decltype(command_surface_v2::payload)>);
 static_assert(offsetof(phalanx_command_surface, payload) == offsetof(command_surface_v2, payload));
@@ -76,6 +105,7 @@ struct observer_decl_v2 {
     const char* run_after;
 };
 static_assert(sizeof(phalanx_observer_decl) == sizeof(observer_decl_v2));
+static_assert(has_fields<phalanx_observer_decl, 7> && has_fields<observer_decl_v2, 7>);
 static_assert(
     std::is_same_v<decltype(phalanx_observer_decl::path), decltype(observer_decl_v2::path)>);
 static_assert(offsetof(phalanx_observer_decl, path) == offsetof(observer_decl_v2, path));
@@ -106,6 +136,7 @@ struct module_surface_v2 {
     phalanx_submit_result (*submit)(void*, const phalanx_command_decl*, const phalanx_payload*);
 };
 static_assert(sizeof(phalanx_module_surface) == sizeof(module_surface_v2));
+static_assert(has_fields<phalanx_module_surface, 3> && has_fields<module_surface_v2, 3>);
 static_assert(
     std::is_same_v<decltype(phalanx_module_surface::module), decltype(module_surface_v2::module)>);
 static_assert(offsetof(phalanx_module_surface, module) == offsetof(module_surface_v2, module));
@@ -120,7 +151,43 @@ static_assert(offsetof(phalanx_module_surface, submit) == offsetof(module_surfac
 } // namespace
 
 // An enumerator's value is part of the surface: a module built against an older
-// header passes and compares the numbers it was compiled with.
+// header passes and compares the numbers it was compiled with. Each switch names
+// every enumerator of version 2 and has no default, so an added one fails it.
+namespace {
+
+constexpr bool is_v2(phalanx_stage stage) {
+    switch (stage) {
+    case PHALANX_STAGE_GATE:
+    case PHALANX_STAGE_PREPARE:
+    case PHALANX_STAGE_HANDLE:
+    case PHALANX_STAGE_CONCLUDE:
+        return true;
+    }
+    return false;
+}
+
+constexpr bool is_v2(phalanx_submit_result result) {
+    switch (result) {
+    case PHALANX_SUBMIT_ACCEPTED:
+    case PHALANX_SUBMIT_REFUSED:
+        return true;
+    }
+    return false;
+}
+
+constexpr bool is_v2(phalanx_register_result result) {
+    switch (result) {
+    case PHALANX_REGISTER_ACCEPTED:
+    case PHALANX_REGISTER_REFUSED:
+        return true;
+    }
+    return false;
+}
+
+} // namespace
+
+static_assert(is_v2(PHALANX_STAGE_GATE) && is_v2(PHALANX_SUBMIT_ACCEPTED) &&
+              is_v2(PHALANX_REGISTER_ACCEPTED));
 static_assert(PHALANX_STAGE_GATE == 0);
 static_assert(PHALANX_STAGE_PREPARE == 1);
 static_assert(PHALANX_STAGE_HANDLE == 2);

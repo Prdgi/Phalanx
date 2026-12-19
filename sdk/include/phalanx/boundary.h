@@ -27,7 +27,9 @@ extern "C" {
  *
  * Never changes, in any version, so that the framework can always read the
  * version before anything else: phalanx_module_info::boundary_version is the
- * first field of phalanx_module_info and an int32_t.
+ * first field of phalanx_module_info and an int32_t; a module's entry point
+ * `phalanx_module_info_<id>(void)` returns `const phalanx_module_info*`; and
+ * the framework checks the version before it reads any other field.
  */
 #define PHALANX_BOUNDARY_VERSION 2
 

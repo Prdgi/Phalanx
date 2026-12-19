@@ -31,8 +31,9 @@ SCENARIO("a module declares the boundary version it was built against") {
 }
 
 SCENARIO("a module built before the C surface last changed is refused") {
-    // Boundary version 1 declared observers with four fields and submitted a
-    // bare path string; its structs no longer match this surface.
+    // Boundary version 1 spanned several layouts, such as observer
+    // declarations of four and of seven fields and two submit signatures;
+    // none of them matches this surface.
     GIVEN("a module that declares boundary version 1") {
         const phalanx_module_info info{1, "example", "1.0.0"};
 
