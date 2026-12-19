@@ -194,7 +194,8 @@ typedef struct phalanx_observer_decl {
  */
 typedef enum phalanx_submit_result {
     PHALANX_SUBMIT_ACCEPTED, /**< @brief Queued for processing. */
-    PHALANX_SUBMIT_REFUSED,  /**< @brief Not queued, for example because the instance stopped. */
+    PHALANX_SUBMIT_REFUSED,  /**< @brief Not queued, for example because the instance stopped or
+                                the module handle is null. */
 } phalanx_submit_result;
 
 /**
@@ -202,8 +203,8 @@ typedef enum phalanx_submit_result {
  */
 typedef enum phalanx_register_result {
     PHALANX_REGISTER_ACCEPTED, /**< @brief Registered. */
-    PHALANX_REGISTER_REFUSED,  /**< @brief Not registered, for example for a null function, an
-                                  invalid path or an invalid stage. */
+    PHALANX_REGISTER_REFUSED,  /**< @brief Not registered, for example for a null module handle,
+                                  a null function, an invalid path or an invalid stage. */
 } phalanx_register_result;
 
 /**
@@ -211,11 +212,18 @@ typedef enum phalanx_register_result {
  * instance. Each connection gets its own.
  */
 typedef struct phalanx_module_surface {
-    /** @brief Identifies the connected module to the framework. Opaque. */
+    /**
+     * @brief Identifies the connected module to the framework. Opaque.
+     *
+     * Pass it unchanged as the @p module argument of this surface's own
+     * functions. A null handle is refused. Any other value, such as another
+     * surface's handle, is undefined behaviour: the framework cannot detect it.
+     */
     void* module;
     /**
      * @brief Registers an observer. The framework copies @p observer.
-     * @param module The surface's own module handle.
+     * @param module This surface's own #module handle. Refused if null; any
+     * other value is undefined behaviour.
      * @param observer The observer to register. Refused if null, if its
      * function is null, if its path is not valid (see
      * phalanx_command_decl::path), or if its stage is not valid (see
@@ -230,7 +238,8 @@ typedef struct phalanx_module_surface {
      * The framework copies the command and its payload before returning, so
      * the caller's buffers need stay valid only during the call, and the
      * caller still owns them.
-     * @param module The surface's own module handle.
+     * @param module This surface's own #module handle. Refused if null; any
+     * other value is undefined behaviour.
      * @param command The command. Refused if null, or if its path is not
      * valid; see phalanx_command_decl::path.
      * @param payload The command's payload, or null for an empty payload with

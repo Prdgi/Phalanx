@@ -760,6 +760,20 @@ TEST_CASE("a null command is refused", "[instance]") {
     REQUIRE(observed.runs == 0);
 }
 
+TEST_CASE("a command submitted with a null module handle is refused and never runs", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/"));
+    const phalanx_command_decl command{"/a"};
+
+    REQUIRE(c_surface.submit(nullptr, &command, nullptr) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(c_surface.submit(nullptr, nullptr, nullptr) == PHALANX_SUBMIT_REFUSED);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
 TEST_CASE("a payload with null data and a size is refused", "[instance]") {
     phalanx::instance instance;
     counter observed;
