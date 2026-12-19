@@ -382,7 +382,7 @@ void instance::state::add_observer(module_record& module, const phalanx_observer
 // The id of one of a module's observer names, allocated on first use so a
 // declaration can name an observer registered later. Null and "" mean no name.
 // A name with ':' is reserved for naming another module's observers
-// (https://github.com/Prdgi/Phalanx_test_claude_2/issues/57), so it names no
+// (https://github.com/Prdgi/Phalanx/issues/57), so it names no
 // observer. A new name's key is built in place from the pointer, never moved.
 // Called with the lock held.
 name_id instance::state::intern(module_record& module, const char* name) {
