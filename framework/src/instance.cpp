@@ -315,7 +315,7 @@ void instance::state::stop() {
 // and its stage is read only through declared_stage.
 phalanx_register_result
 instance::state::register_observer(void* module, const phalanx_observer_decl* declared) noexcept {
-    if (!well_formed(declared)) {
+    if (module == nullptr || !well_formed(declared)) {
         return PHALANX_REGISTER_REFUSED;
     }
     const auto stage = declared_stage(*declared);

@@ -939,6 +939,24 @@ TEST_CASE("an observer with a null function is refused", "[instance]") {
     REQUIRE(refused.runs == 0);
 }
 
+TEST_CASE("an observer registered with a null module handle is refused and never runs",
+          "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    counter refused;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+    const auto declared = refused.on("/a");
+
+    REQUIRE(c_surface.register_observer(nullptr, &declared) == PHALANX_REGISTER_REFUSED);
+    REQUIRE(c_surface.register_observer(nullptr, nullptr) == PHALANX_REGISTER_REFUSED);
+    REQUIRE(phalanx::module_surface{c_surface}.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.runs == 1);
+    REQUIRE(refused.runs == 0);
+}
+
 TEST_CASE("an observer on a well-formed path is accepted", "[instance]") {
     const char* const path = GENERATE("/", "/a", "/chat/..", "/a-b_c.d~e");
     phalanx::instance instance;
