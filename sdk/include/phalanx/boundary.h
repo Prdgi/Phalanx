@@ -194,7 +194,8 @@ typedef struct phalanx_observer_decl {
  */
 typedef enum phalanx_submit_result {
     PHALANX_SUBMIT_ACCEPTED, /**< @brief Queued for processing. */
-    PHALANX_SUBMIT_REFUSED,  /**< @brief Not queued, for example because the instance stopped. */
+    PHALANX_SUBMIT_REFUSED,  /**< @brief Not queued, for example because the instance stopped,
+                                the module handle is null or memory ran out. */
 } phalanx_submit_result;
 
 /**
@@ -202,20 +203,32 @@ typedef enum phalanx_submit_result {
  */
 typedef enum phalanx_register_result {
     PHALANX_REGISTER_ACCEPTED, /**< @brief Registered. */
-    PHALANX_REGISTER_REFUSED,  /**< @brief Not registered, for example for a null function, an
-                                  invalid path or an invalid stage. */
+    PHALANX_REGISTER_REFUSED,  /**< @brief Not registered, for example for a null module handle,
+                                  a null function, an invalid path, an invalid stage or
+                                  because memory ran out. */
 } phalanx_register_result;
 
 /**
  * @brief The module surface: what a connected module uses to reach its
  * instance. Each connection gets its own.
+ *
+ * Its functions never throw, so no C++ exception ever reaches the module. A
+ * call the framework cannot complete for lack of memory is refused, and leaves
+ * nothing registered or queued.
  */
 typedef struct phalanx_module_surface {
-    /** @brief Identifies the connected module to the framework. Opaque. */
+    /**
+     * @brief Identifies the connected module to the framework. Opaque.
+     *
+     * Pass it unchanged as the @p module argument of this surface's own
+     * functions. A null handle is refused. Any other value, such as another
+     * surface's handle, is undefined behaviour: the framework cannot detect it.
+     */
     void* module;
     /**
      * @brief Registers an observer. The framework copies @p observer.
-     * @param module The surface's own module handle.
+     * @param module This surface's own phalanx_module_surface::module handle. Refused if null; any
+     * value other than this surface's own handle is undefined behaviour.
      * @param observer The observer to register. Refused if null, if its
      * function is null, if its path is not valid (see
      * phalanx_command_decl::path), or if its stage is not valid (see
@@ -225,12 +238,15 @@ typedef struct phalanx_module_surface {
     phalanx_register_result (*register_observer)(void* module,
                                                  const phalanx_observer_decl* observer);
     /**
-     * @brief Submits a command. Never blocks.
+     * @brief Submits a command. Never waits for it to be processed.
      *
      * The framework copies the command and its payload before returning, so
      * the caller's buffers need stay valid only during the call, and the
-     * caller still owns them.
-     * @param module The surface's own module handle.
+     * caller still owns them. The copy is made while the instance's queue is
+     * locked, so a call may wait briefly while another module's command is
+     * copied.
+     * @param module This surface's own phalanx_module_surface::module handle. Refused if null; any
+     * value other than this surface's own handle is undefined behaviour.
      * @param command The command. Refused if null, or if its path is not
      * valid; see phalanx_command_decl::path.
      * @param payload The command's payload, or null for an empty payload with

@@ -760,6 +760,20 @@ TEST_CASE("a null command is refused", "[instance]") {
     REQUIRE(observed.runs == 0);
 }
 
+TEST_CASE("a command submitted with a null module handle is refused and never runs", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/"));
+    const phalanx_command_decl command{"/a"};
+
+    REQUIRE(c_surface.submit(nullptr, &command, nullptr) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(c_surface.submit(nullptr, nullptr, nullptr) == PHALANX_SUBMIT_REFUSED);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
 TEST_CASE("a payload with null data and a size is refused", "[instance]") {
     phalanx::instance instance;
     counter observed;
@@ -933,6 +947,24 @@ TEST_CASE("an observer with a null function is refused", "[instance]") {
 
     REQUIRE(surface.observe(declared) == phalanx::register_result::refused);
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.runs == 1);
+    REQUIRE(refused.runs == 0);
+}
+
+TEST_CASE("an observer registered with a null module handle is refused and never runs",
+          "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    counter refused;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+    const auto declared = refused.on("/a");
+
+    REQUIRE(c_surface.register_observer(nullptr, &declared) == PHALANX_REGISTER_REFUSED);
+    REQUIRE(c_surface.register_observer(nullptr, nullptr) == PHALANX_REGISTER_REFUSED);
+    REQUIRE(phalanx::module_surface{c_surface}.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
 
     REQUIRE(observed.runs == 1);

@@ -367,6 +367,58 @@ SCENARIO("registering a null observer declaration is refused") {
     }
 }
 
+SCENARIO("an observer registered without its module handle is refused and never runs") {
+    GIVEN("an instance with a C module whose Handle observer is on /a") {
+        phalanx::instance instance;
+        counting_module module;
+        counting_module refused_module;
+        const auto& c_surface = connect_c(instance);
+        module.start(phalanx::module_surface{c_surface}, "/a");
+
+        WHEN("the module registers an observer on /a with a null module handle") {
+            const phalanx_observer_decl declared{"/a",
+                                                 PHALANX_STAGE_HANDLE,
+                                                 &counting_module::count,
+                                                 &refused_module,
+                                                 nullptr,
+                                                 nullptr,
+                                                 nullptr};
+            const auto result = c_surface.register_observer(nullptr, &declared);
+
+            THEN("registering returns refused") { REQUIRE(result == PHALANX_REGISTER_REFUSED); }
+
+            AND_WHEN("a command for /a is submitted") {
+                REQUIRE(phalanx::module_surface{c_surface}.submit("/a") ==
+                        phalanx::submit_result::accepted);
+                instance.stop();
+
+                THEN("only the registered observer runs") {
+                    REQUIRE(module.runs == 1);
+                    REQUIRE(refused_module.runs == 0);
+                }
+            }
+        }
+    }
+}
+
+SCENARIO("a command submitted without its module handle is refused") {
+    GIVEN("an instance with a C module whose Handle observer is on /a") {
+        phalanx::instance instance;
+        counting_module module;
+        const auto& c_surface = connect_c(instance);
+        module.start(phalanx::module_surface{c_surface}, "/a");
+
+        WHEN("the module submits a command for /a with a null module handle") {
+            const phalanx_command_decl command{"/a"};
+            const auto result = c_surface.submit(nullptr, &command, nullptr);
+            instance.stop();
+
+            THEN("submitting returns refused") { REQUIRE(result == PHALANX_SUBMIT_REFUSED); }
+            THEN("the observer never runs") { REQUIRE(module.runs == 0); }
+        }
+    }
+}
+
 SCENARIO("an observer with a null function is refused and nothing is called") {
     GIVEN("an instance with a module whose Handle observer is on /a") {
         phalanx::instance instance;
