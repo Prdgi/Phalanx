@@ -57,7 +57,7 @@ A `_STOP` marker needs no reason, because its `_START` gives one. `scripts/check
 
 - Explain why, not what. The code already says what.
 - No commented-out code. Delete it; git keeps it.
-- No `TODO` without a link to an issue, as in `// TODO(https://github.com/Prdgi/Phalanx_test_claude_2/issues/12): ...`.
+- No `TODO` without a link to an issue, as in `// TODO(https://github.com/Prdgi/Phalanx/issues/12): ...`.
 - Document every public declaration with Doxygen (`///` or `/** */`). The `docs` CI job builds them.
 
 ## C++ rules
