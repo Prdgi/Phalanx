@@ -88,7 +88,8 @@ struct reading_module {
 };
 
 phalanx::module_surface connect(phalanx::instance& instance) {
-    const auto connection = instance.connect(phalanx::make_module_info("counter", "1.0.0"));
+    const auto connection =
+        instance.connect(phalanx::make_module_info("Example", "counter", "1.0.0"));
     REQUIRE(connection.result == phalanx::connect_result::accepted);
     return phalanx::module_surface{*connection.surface};
 }
@@ -96,7 +97,8 @@ phalanx::module_surface connect(phalanx::instance& instance) {
 // Connects a module and keeps its C module surface, for scenarios that pass
 // what only a C module can: the C++ wrapper never passes a null declaration.
 const phalanx_module_surface& connect_c(phalanx::instance& instance) {
-    const auto connection = instance.connect(phalanx::make_module_info("c-module", "1.0.0"));
+    const auto connection =
+        instance.connect(phalanx::make_module_info("Example", "c-module", "1.0.0"));
     REQUIRE(connection.result == phalanx::connect_result::accepted);
     return *connection.surface;
 }

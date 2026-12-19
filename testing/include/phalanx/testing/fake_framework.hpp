@@ -25,8 +25,9 @@ class fake_framework {
      *
      * @param info The declaration the module makes.
      * @return True if accepted. A module is refused if it was built against
-     * another boundary version, declares no name or version, or reuses the
-     * name of a module already connected.
+     * another boundary version, declares no provider, name or version, has a
+     * provider or name that is not valid (see phalanx::valid_name), or reuses
+     * the name of a module already connected.
      */
     bool connect(const phalanx_module_info& info);
 

@@ -1,4 +1,5 @@
 #include <phalanx/instance.hpp>
+#include <phalanx/names.hpp>
 
 #include <algorithm>
 #include <array>
@@ -103,12 +104,6 @@ struct queued_command {
     std::string payload;
     std::string format;
 };
-
-// The bytes a path's levels may hold: the unreserved characters of a URI.
-bool unreserved(char byte) noexcept {
-    return (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
-           (byte >= '0' && byte <= '9') || byte == '-' || byte == '.' || byte == '_' || byte == '~';
-}
 
 // Whether a path is "/" or one or more '/'-led levels, none empty, as
 // boundary.h defines. Nothing else is interpreted, so ".." and case pass as

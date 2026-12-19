@@ -22,10 +22,12 @@ Every module exports one C function named `phalanx_module_info_<id>`, where `<id
 
 ```cpp
 extern "C" const phalanx_module_info* phalanx_module_info_my_module(void) {
-    static constexpr auto info = phalanx::make_module_info("my-module", "0.1.0");
+    static constexpr auto info = phalanx::make_module_info("MyCompany", "my-module", "0.1.0");
     return &info;
 }
 ```
+
+The first argument is the module's provider: who supplies it, such as `Phalanx` for the modules that ship with the framework. A module is known by its provider and name together, so no two modules of one instance share both. A provider or module name is one or more of the letters, digits, `-`, `.`, `_` and `~`, and is compared byte for byte, so `Phalanx` and `phalanx` are two providers. `phalanx::valid_name` in `phalanx/names.hpp` checks a name the way the framework does. The framework refuses a module with no provider, or a provider or name that is not valid.
 
 `make_module_info` stamps the boundary version the SDK describes. A C module fills `boundary_version` from `PHALANX_BOUNDARY_VERSION`, never a number written by hand. Every change to the C surface raises that version, and the framework refuses every version but its own, so a module built separately is rebuilt against the new SDK after each raise ([ADR 0003](../adr/0003-every-change-to-the-c-surface-raises-the-boundary-version.md)).
 

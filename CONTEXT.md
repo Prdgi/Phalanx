@@ -25,8 +25,12 @@ A command an observer attaches to the original command it is processing, queued 
 _Avoid_: Callback, response, reply
 
 **Module**:
-A unit of functionality that provides one or more observers, and may pass commands into the framework. It has a name unique within its instance and a version, and the framework calls its hooks when it starts, stops and reloads. Stopping waits for its running observers to finish and keeps the state it saves; reloading replaces it with a new version that gets that state back, so two versions never run at once.
+A unit of functionality that provides one or more observers, and may pass commands into the framework. It has a provider and a name, which together are unique within its instance, and a version, and the framework calls its hooks when it starts, stops and reloads. Stopping waits for its running observers to finish and keeps the state it saves; reloading replaces it with a new version that gets that state back, so two versions never run at once.
 _Avoid_: Plugin, component, extension, adaptor
+
+**Provider**:
+Who supplies a module, such as `Phalanx` for the modules that ship with the framework. A module names its provider when it connects, and is known by its provider and name together, so two providers may each have a module of the same name. A provider name, like a module or observer name, is made of letters, digits, `-`, `.`, `_` or `~`, and never contains `:`.
+_Avoid_: Vendor, publisher, author, owner
 
 **Boundary version**:
 The version of the stable C surface a module was built against, raised on every change to that surface, which the module declares when it connects and the framework refuses if it does not support it. Compiled-in and loaded modules alike reach the framework through this surface, by way of a C++ wrapper.

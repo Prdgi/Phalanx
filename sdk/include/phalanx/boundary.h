@@ -31,13 +31,20 @@ extern "C" {
  * `phalanx_module_info_<id>(void)` returns `const phalanx_module_info*`; and
  * the framework checks the version before it reads any other field.
  */
-#define PHALANX_BOUNDARY_VERSION 2
+#define PHALANX_BOUNDARY_VERSION 3
 
 /**
  * @brief What a module declares about itself when it connects.
  *
- * Changing it raises #PHALANX_BOUNDARY_VERSION, except that its first field
- * never changes.
+ * A module is known by its provider and name together: no two modules of one
+ * instance share both. A valid provider or module name is one or more of the
+ * unreserved characters A-Z, a-z, 0-9, '-', '.', '_' and '~', the same set a
+ * path level holds, so it never contains ':' or '/'. Names are compared byte
+ * for byte: case matters, so "Phalanx" and "phalanx" are two providers. The
+ * framework refuses a module whose provider or name is missing or not valid.
+ *
+ * Fields are only ever appended, and changing it raises
+ * #PHALANX_BOUNDARY_VERSION, except that its first field never changes.
  */
 typedef struct phalanx_module_info {
     /**
@@ -46,10 +53,19 @@ typedef struct phalanx_module_info {
      * always an int32_t, whatever the version.
      */
     int32_t boundary_version;
-    /** @brief The module's name, unique within an instance. Never null. */
+    /**
+     * @brief The module's name, such as "module-manager". Never null or "",
+     * and valid as phalanx_module_info describes.
+     */
     const char* name;
-    /** @brief The module's own version, such as "1.2.0". Never null. */
+    /** @brief The module's own version, such as "1.2.0". Never null or "". */
     const char* version;
+    /**
+     * @brief Who supplies the module, such as "Phalanx" for the modules that
+     * ship with the framework. Never null or "", and valid as
+     * phalanx_module_info describes.
+     */
+    const char* provider;
 } phalanx_module_info;
 
 /**

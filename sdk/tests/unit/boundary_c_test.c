@@ -9,7 +9,7 @@ int phalanx_sdk_module_surface_works_in_c(void);
 int phalanx_sdk_command_surface_works_in_c(void);
 
 int phalanx_sdk_compiles_as_c(void) {
-    phalanx_module_info info = {PHALANX_BOUNDARY_VERSION, "c-module", "0.0.1"};
+    phalanx_module_info info = {PHALANX_BOUNDARY_VERSION, "c-module", "0.0.1", "Example"};
     return info.boundary_version;
 }
 

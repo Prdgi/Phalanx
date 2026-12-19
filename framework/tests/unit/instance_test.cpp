@@ -108,7 +108,8 @@ std::vector<std::byte> bytes_of(std::string_view text) {
 // Connects a module and keeps its C module surface, for tests that call the C
 // surface directly.
 const phalanx_module_surface& connect_c(phalanx::instance& instance) {
-    const auto connection = instance.connect(phalanx::make_module_info("c-module", "1.0.0"));
+    const auto connection =
+        instance.connect(phalanx::make_module_info("Example", "c-module", "1.0.0"));
     REQUIRE(connection.surface != nullptr);
     return *connection.surface;
 }
@@ -126,7 +127,7 @@ constexpr std::array malformed_paths{
 };
 
 phalanx::module_surface connect(phalanx::instance& instance, const char* name = "example") {
-    const auto connection = instance.connect(phalanx::make_module_info(name, "1.0.0"));
+    const auto connection = instance.connect(phalanx::make_module_info("Example", name, "1.0.0"));
     REQUIRE(connection.result == phalanx::connect_result::accepted);
     REQUIRE(connection.surface != nullptr);
     return phalanx::module_surface{*connection.surface};
@@ -143,7 +144,7 @@ void require_registered(phalanx::module_surface surface, const phalanx_observer_
 
 TEST_CASE("connect refuses a module that fails the connect checks", "[instance]") {
     phalanx::instance instance;
-    const phalanx_module_info info{PHALANX_BOUNDARY_VERSION + 1, "example", "1.0.0"};
+    const phalanx_module_info info{PHALANX_BOUNDARY_VERSION + 1, "example", "1.0.0", "Example"};
 
     const auto connection = instance.connect(info);
 
