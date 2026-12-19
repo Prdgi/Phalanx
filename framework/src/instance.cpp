@@ -399,8 +399,7 @@ name_id instance::state::intern(module_record& module, const char* name) {
 }
 
 // Noexcept because it is called from C: a submission the framework cannot
-// allocate is refused instead of unwinding into the module. std::length_error
-// comes from a payload larger than a std::string can hold.
+// allocate is refused instead of unwinding into the module.
 phalanx_submit_result instance::state::submit(void* module, const phalanx_command_decl* command,
                                               const phalanx_payload* payload) noexcept {
     if (module == nullptr || !well_formed(command, payload)) {
@@ -410,9 +409,11 @@ phalanx_submit_result instance::state::submit(void* module, const phalanx_comman
         return static_cast<module_record*>(module)->owner->enqueue(command->path, payload);
     } catch (const std::bad_alloc&) {
         return PHALANX_SUBMIT_REFUSED;
+        // GCOVR_EXCL_START: needs a payload larger than a std::string can hold, which no buffer is
     } catch (const std::length_error&) {
         return PHALANX_SUBMIT_REFUSED;
     }
+    // GCOVR_EXCL_STOP
 }
 
 // Builds the command in place in the queue, under the lock, so that nothing is
