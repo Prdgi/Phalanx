@@ -68,6 +68,49 @@ SCENARIO("a module has a name and a version") {
     }
 }
 
+namespace {
+
+// Counts how often an observer runs.
+void count(const phalanx_command_surface* /*command*/, void* runs) { ++*static_cast<int*>(runs); }
+
+} // namespace
+
+SCENARIO("a second module with a taken provider and name is refused") {
+    GIVEN("an instance with a module Example:chat connected") {
+        phalanx::instance instance;
+        const auto first = instance.connect(phalanx::make_module_info("Example", "chat", "1.0.0"));
+        REQUIRE(first.result == phalanx::connect_result::accepted);
+
+        WHEN("a second module with the same provider and name connects") {
+            const auto second =
+                instance.connect(phalanx::make_module_info("Example", "chat", "2.0.0"));
+
+            THEN("the framework refuses it and hands it no module surface") {
+                REQUIRE(second.result == phalanx::connect_result::name_taken);
+                REQUIRE(second.surface == nullptr);
+            }
+            THEN("the first module still registers, submits and is reached") {
+                int runs = 0;
+                const phalanx::module_surface surface{*first.surface};
+                REQUIRE(surface.observe({"/a", PHALANX_STAGE_HANDLE, &count, &runs, nullptr,
+                                         nullptr, nullptr}) == phalanx::register_result::accepted);
+                REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+                instance.stop();
+                REQUIRE(runs == 1);
+            }
+        }
+
+        WHEN("a module with the same name but another provider connects") {
+            const auto other = instance.connect(phalanx::make_module_info("Acme", "chat", "1.0.0"));
+
+            THEN("the framework accepts it") {
+                REQUIRE(other.result == phalanx::connect_result::accepted);
+                REQUIRE(other.surface != nullptr);
+            }
+        }
+    }
+}
+
 SCENARIO("a module declares who provides it") {
     GIVEN("a module that declares no provider") {
         const auto info = phalanx::make_module_info("", "example", "1.0.0");

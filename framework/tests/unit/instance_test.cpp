@@ -6,14 +6,17 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <deque>
+#include <latch>
 #include <limits>
 #include <memory>
 #include <semaphore>
 #include <string>
+#include <thread>
 #include <vector>
 
 extern "C" phalanx_register_result
@@ -150,6 +153,62 @@ TEST_CASE("connect refuses a module that fails the connect checks", "[instance]"
 
     REQUIRE(connection.result == phalanx::connect_result::unsupported_boundary);
     REQUIRE(connection.surface == nullptr);
+}
+
+TEST_CASE("connect refuses a module whose provider and name are taken", "[instance]") {
+    phalanx::instance instance;
+    REQUIRE(instance.connect(phalanx::make_module_info("Example", "chat", "1.0.0")).result ==
+            phalanx::connect_result::accepted);
+
+    const auto again = instance.connect(phalanx::make_module_info("Example", "chat", "2.0.0"));
+
+    REQUIRE(again.result == phalanx::connect_result::name_taken);
+    REQUIRE(again.surface == nullptr);
+}
+
+TEST_CASE("connect accepts a taken name under another provider", "[instance]") {
+    phalanx::instance instance;
+    REQUIRE(instance.connect(phalanx::make_module_info("Example", "chat", "1.0.0")).result ==
+            phalanx::connect_result::accepted);
+
+    const auto other = instance.connect(phalanx::make_module_info("Acme", "chat", "1.0.0"));
+
+    REQUIRE(other.result == phalanx::connect_result::accepted);
+    REQUIRE(other.surface != nullptr);
+}
+
+TEST_CASE("a provider and name are taken only within their instance", "[instance]") {
+    const auto info = phalanx::make_module_info("Example", "chat", "1.0.0");
+    {
+        phalanx::instance earlier;
+        REQUIRE(earlier.connect(info).result == phalanx::connect_result::accepted);
+        phalanx::instance beside;
+        REQUIRE(beside.connect(info).result == phalanx::connect_result::accepted);
+    }
+    phalanx::instance later;
+
+    REQUIRE(later.connect(info).result == phalanx::connect_result::accepted);
+}
+
+TEST_CASE("of two modules connecting with one provider and name at once, one is accepted",
+          "[instance]") {
+    phalanx::instance instance;
+    const auto info = phalanx::make_module_info("Example", "chat", "1.0.0");
+    constexpr int attempts = 8;
+    std::latch start{attempts};
+    std::array<phalanx::connect_result, attempts> results{};
+    {
+        std::vector<std::jthread> threads;
+        for (int index = 0; index < attempts; ++index) {
+            threads.emplace_back([&, index] {
+                start.arrive_and_wait();
+                results[static_cast<std::size_t>(index)] = instance.connect(info).result;
+            });
+        }
+    }
+
+    REQUIRE(std::ranges::count(results, phalanx::connect_result::accepted) == 1);
+    REQUIRE(std::ranges::count(results, phalanx::connect_result::name_taken) == attempts - 1);
 }
 
 TEST_CASE("a submitted command runs the observer on its path once", "[instance]") {

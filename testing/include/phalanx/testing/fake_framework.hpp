@@ -27,11 +27,12 @@ class fake_framework {
      * @return True if accepted. A module is refused if it was built against
      * another boundary version, declares no provider, name or version, has a
      * provider or name that is not valid (see phalanx::valid_name), or reuses
-     * the name of a module already connected.
+     * the provider and name of a module already connected.
      */
     bool connect(const phalanx_module_info& info);
 
-    /// @return The names of the connected modules, in the order they connected.
+    /// @return Each connected module as "provider:name", such as
+    /// "Phalanx:module-manager", in the order they connected.
     const std::vector<std::string>& connected_modules() const noexcept { return connected_; }
 
   private:

@@ -8,15 +8,24 @@ TEST_CASE("fake_framework accepts a well-formed module", "[fake]") {
     phalanx::testing::fake_framework framework;
 
     REQUIRE(framework.connect(phalanx::make_module_info("Example", "example", "1.0.0")));
-    REQUIRE(framework.connected_modules() == std::vector<std::string>{"example"});
+    REQUIRE(framework.connected_modules() == std::vector<std::string>{"Example:example"});
 }
 
-TEST_CASE("fake_framework refuses a second module with the same name", "[fake]") {
+TEST_CASE("fake_framework refuses a second module with the same provider and name", "[fake]") {
     phalanx::testing::fake_framework framework;
     REQUIRE(framework.connect(phalanx::make_module_info("Example", "example", "1.0.0")));
 
     REQUIRE_FALSE(framework.connect(phalanx::make_module_info("Example", "example", "2.0.0")));
     REQUIRE(framework.connected_modules().size() == 1);
+}
+
+TEST_CASE("fake_framework accepts a taken name under another provider", "[fake]") {
+    phalanx::testing::fake_framework framework;
+    REQUIRE(framework.connect(phalanx::make_module_info("Example", "example", "1.0.0")));
+
+    REQUIRE(framework.connect(phalanx::make_module_info("Acme", "example", "1.0.0")));
+    REQUIRE(framework.connected_modules() ==
+            std::vector<std::string>{"Example:example", "Acme:example"});
 }
 
 TEST_CASE("fake_framework refuses another boundary version", "[fake]") {

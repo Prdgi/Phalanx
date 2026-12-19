@@ -2,6 +2,8 @@
 #include <phalanx/testing/fake_framework.hpp>
 
 #include <algorithm>
+#include <string>
+#include <utility>
 
 namespace phalanx::testing {
 
@@ -19,10 +21,12 @@ bool fake_framework::connect(const phalanx_module_info& info) {
     if (missing(info.version) || !valid_name(info.provider) || !valid_name(info.name)) {
         return false;
     }
-    if (std::find(connected_.begin(), connected_.end(), info.name) != connected_.end()) {
+    // valid_name never allows ':', so "provider:name" names one module.
+    std::string identity = std::string{info.provider} + ':' + info.name;
+    if (std::find(connected_.begin(), connected_.end(), identity) != connected_.end()) {
         return false;
     }
-    connected_.emplace_back(info.name);
+    connected_.push_back(std::move(identity));
     return true;
 }
 

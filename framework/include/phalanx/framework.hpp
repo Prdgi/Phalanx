@@ -18,6 +18,7 @@ enum class connect_result {
     missing_name_or_version, ///< Declared no name or no version.
     missing_provider,        ///< Declared no provider.
     invalid_name,            ///< Its provider or name is not valid; see phalanx::valid_name.
+    name_taken,              ///< A module with the same provider and name is already connected.
 };
 
 /// @return The framework's own version, such as "0.1.0".

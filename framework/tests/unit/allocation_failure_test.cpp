@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -137,6 +138,27 @@ TEST_CASE("observers registered after a failed registration keep their declared 
     REQUIRE(sweep.refused > 0);
     REQUIRE(sweep.accepted_in_the_end);
     REQUIRE(recorded.order == std::vector<std::string>{"second", "first"});
+}
+
+TEST_CASE("a connect that fails to allocate leaves its provider and name free", "[allocation]") {
+    phalanx::instance instance;
+    const auto info =
+        phalanx::make_module_info("Example", "a-module-name-long-enough-to-allocate", "1.0.0");
+
+    const auto sweep = phalanx_tests::sweep_allocation_failures([&] {
+        try {
+            return instance.connect(info).result == phalanx::connect_result::accepted;
+        } catch (const std::bad_alloc&) {
+            return false;
+        }
+    });
+
+    // Every allocation connecting makes failed once, in turn, and none left the
+    // provider and name taken: the attempt with no failure was still accepted.
+    REQUIRE(sweep.refused > 1);
+    REQUIRE(sweep.accepted_despite_failure == 0);
+    REQUIRE(sweep.accepted_in_the_end);
+    REQUIRE(instance.connect(info).result == phalanx::connect_result::name_taken);
 }
 
 TEST_CASE("a fresh instance works after an earlier one refused a failed allocation",

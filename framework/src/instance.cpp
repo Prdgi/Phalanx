@@ -283,10 +283,18 @@ class instance::state {
     // their instance. Its observer names map to ids unique within the
     // instance, so equal names in different modules never match.
     struct module_record {
+        module_record(state* instance, const phalanx_module_info& info)
+            : owner{instance}, surface{this, &register_observer, &submit}, provider{info.provider},
+              name{info.name} {}
+
         state* owner;
         phalanx_module_surface surface;
+        std::string provider;
+        std::string name;
         std::map<std::string, name_id, std::less<>> names;
     };
+
+    bool taken(const phalanx_module_info& info) const noexcept;
 
     static phalanx_register_result
     register_observer(void* module, const phalanx_observer_decl* declared) noexcept;
@@ -318,11 +326,24 @@ connection instance::state::connect(const phalanx_module_info& info) {
     if (result != connect_result::accepted) {
         return {result, nullptr};
     }
+    // Built before the lock, so a failed allocation leaves nothing behind. The
+    // check and the insert share one lock, so two modules connecting with the
+    // same provider and name at once can never both be accepted.
+    auto record = std::make_unique<module_record>(this, info);
     const std::scoped_lock lock{mutex_};
-    auto& record = modules_.emplace_back(std::make_unique<module_record>());
-    record->owner = this;
-    record->surface = {record.get(), &register_observer, &submit};
-    return {result, &record->surface};
+    if (taken(info)) {
+        return {connect_result::name_taken, nullptr};
+    }
+    const auto& kept = modules_.emplace_back(std::move(record));
+    return {result, &kept->surface};
+}
+
+// Whether a connected module already has this provider and name. Called with
+// the lock held.
+bool instance::state::taken(const phalanx_module_info& info) const noexcept {
+    return std::ranges::any_of(modules_, [&info](const auto& module) {
+        return module->provider == info.provider && module->name == info.name;
+    });
 }
 
 void instance::state::stop() {
