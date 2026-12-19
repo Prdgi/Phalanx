@@ -113,6 +113,29 @@ TEST_CASE("a registration that fails to allocate is refused and never runs", "[a
     REQUIRE(observed.runs == 1);
 }
 
+TEST_CASE("a registration naming another module's observer that fails to allocate is refused",
+          "[allocation]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    auto declared = observed.on(long_path);
+    declared.run_before = "Acme:a-module-name-long-enough-to-allocate:log";
+    declared.run_after = "Acme:chat:log";
+
+    const auto sweep = phalanx_tests::sweep_allocation_failures([&] {
+        return c_surface.register_observer(c_surface.module, &declared) ==
+               PHALANX_REGISTER_ACCEPTED;
+    });
+    const phalanx_command_decl command{long_path};
+    REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(sweep.refused > 1);
+    REQUIRE(sweep.accepted_despite_failure == 0);
+    REQUIRE(sweep.accepted_in_the_end);
+    REQUIRE(observed.runs == 1);
+}
+
 TEST_CASE("observers registered after a failed registration keep their declared order",
           "[allocation]") {
     phalanx::instance instance;

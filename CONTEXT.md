@@ -53,7 +53,7 @@ The shared store, separate from the payload, that observers read and write while
 _Avoid_: State, session, environment
 
 **Failure mark**:
-A record, kept with a command while it is processed, that one of its observers failed, naming that observer and why, so that later observers can check it. An observer gets one by throwing or by marking its own failure.
+A record, kept with a command while it is processed, that one of its observers failed, naming that observer and why, so that later observers can check it. An observer gets one by throwing or by marking its own failure. How a failure mark names one observer, when several may share a qualified name, is still to be settled.
 _Avoid_: Error, fault, exception
 
 **Manifest**:

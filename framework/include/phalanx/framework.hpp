@@ -11,7 +11,8 @@
 
 namespace phalanx {
 
-/// The outcome of checking a module's declaration before it connects.
+/// The outcome of connecting a module. phalanx::check_module returns every
+/// value but name_taken, which only instance::connect can find.
 enum class connect_result {
     accepted,                ///< The module may connect.
     unsupported_boundary,    ///< Built against a boundary version this framework does not support.

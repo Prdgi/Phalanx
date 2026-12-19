@@ -222,10 +222,10 @@ typedef struct phalanx_observer_decl {
      */
     const char* run_before;
     /**
-     * @brief The name of an observer, in the same module, that this observer
-     * runs after, or null or "" for none.
+     * @brief The observer this observer runs after, or null or "" for none.
      *
-     * It follows the same rules as #run_before.
+     * A bare name or provider:module:observer, following the same rules as
+     * phalanx_observer_decl::run_before.
      */
     const char* run_after;
 } phalanx_observer_decl;

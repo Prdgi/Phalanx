@@ -13,6 +13,9 @@
 namespace phalanx {
 
 /**
+ * @brief The bytes a name or a path level may hold: the unreserved characters
+ * of a URI. Shared by names and paths, so the two rules never drift apart.
+ *
  * @param byte A byte of a name or of a path level.
  * @return Whether it is one of the unreserved characters A-Z, a-z, 0-9, '-',
  * '.', '_' and '~'.
