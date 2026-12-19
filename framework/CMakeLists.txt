@@ -30,4 +30,12 @@ if(PHALANX_BUILD_TESTS)
         SOURCES tests/behaviour/module_connection_test.cpp tests/behaviour/command_routing_test.cpp
             tests/helpers/c_module.c
         LINK phalanx::framework)
+    # The allocation suites replace the global operator new, so they get
+    # executables of their own and the other suites allocate as usual.
+    phalanx_add_test_suite(framework-allocation KIND unit
+        SOURCES tests/unit/allocation_failure_test.cpp tests/helpers/failing_allocation.cpp
+        LINK phalanx::framework)
+    phalanx_add_test_suite(framework-allocation KIND behaviour
+        SOURCES tests/behaviour/allocation_failure_test.cpp tests/helpers/failing_allocation.cpp
+        LINK phalanx::framework)
 endif()

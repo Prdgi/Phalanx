@@ -10,8 +10,10 @@
 #include <limits>
 #include <map>
 #include <mutex>
+#include <new>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -61,11 +63,34 @@ struct covering {
     observer_call call;
 };
 
+// A submitted payload's bytes, or "" for none. Built straight into the
+// caller's string from a pointer, so it is never moved; see queued_command.
+std::string bytes_of(const phalanx_payload* payload) {
+    if (payload == nullptr || payload->data == nullptr) {
+        return std::string{""};
+    }
+    return std::string(static_cast<const char*>(payload->data), payload->size);
+}
+
+// A submitted payload's format, or "" for none, built like bytes_of.
+std::string format_of(const phalanx_payload* payload) {
+    return std::string{payload == nullptr || payload->format == nullptr ? "" : payload->format};
+}
+
 // A command as it waits in the queue: the framework's own copy of what was
 // submitted, so the submitter's buffers need not outlive the submission. The
 // payload is a std::string, whose data() is never null, so an observer always
 // gets a valid pointer, even for an empty payload.
 struct queued_command {
+    queued_command() = default;
+
+    // Copies a well-formed submission. Each string is built from a pointer,
+    // never default-constructed or moved: MSVC's debug library allocates even
+    // in those noexcept constructors, where a failure could only end the
+    // process.
+    queued_command(const char* submitted_path, const phalanx_payload* submitted)
+        : path{submitted_path}, payload{bytes_of(submitted)}, format{format_of(submitted)} {}
+
     std::string path;
     std::string payload;
     std::string format;
@@ -269,7 +294,7 @@ class instance::state {
                                         const phalanx_payload* payload) noexcept;
 
     name_id intern(module_record& module, std::string name);
-    phalanx_submit_result enqueue(queued_command command) noexcept;
+    phalanx_submit_result enqueue(const char* path, const phalanx_payload* payload);
     bool next(queued_command& command);
     std::vector<observer_call> matching(const std::string& path, phalanx_stage stage);
     void run_stage(const std::string& path, phalanx_stage stage,
@@ -352,30 +377,33 @@ name_id instance::state::intern(module_record& module, std::string name) {
     return entry->second;
 }
 
-// Copies the command before taking the lock, so other submitters wait only
-// for the queue itself. Noexcept because it is called from C: failing to
-// allocate ends the process instead of unwinding into the module, until
-// https://github.com/Prdgi/Phalanx_test_claude_2/issues/53 refuses instead.
+// Noexcept because it is called from C: a submission the framework cannot
+// allocate is refused instead of unwinding into the module. std::length_error
+// comes from a payload larger than a std::string can hold.
 phalanx_submit_result instance::state::submit(void* module, const phalanx_command_decl* command,
                                               const phalanx_payload* payload) noexcept {
     if (module == nullptr || !well_formed(command, payload)) {
         return PHALANX_SUBMIT_REFUSED;
     }
-    queued_command queued{command->path, {}, {}};
-    if (payload != nullptr) {
-        queued.payload.assign(static_cast<const char*>(payload->data), payload->size);
-        queued.format = name_or_empty(payload->format);
+    try {
+        return static_cast<module_record*>(module)->owner->enqueue(command->path, payload);
+    } catch (const std::bad_alloc&) {
+        return PHALANX_SUBMIT_REFUSED;
+    } catch (const std::length_error&) {
+        return PHALANX_SUBMIT_REFUSED;
     }
-    return static_cast<module_record*>(module)->owner->enqueue(std::move(queued));
 }
 
-phalanx_submit_result instance::state::enqueue(queued_command command) noexcept {
+// Builds the command in place in the queue, under the lock, so that nothing is
+// moved after it is copied. If any allocation fails, the queue is left as it
+// was and the exception reaches submit.
+phalanx_submit_result instance::state::enqueue(const char* path, const phalanx_payload* payload) {
     {
         const std::scoped_lock lock{mutex_};
         if (stopping_) {
             return PHALANX_SUBMIT_REFUSED;
         }
-        commands_.push_back(std::move(command));
+        commands_.emplace_back(path, payload);
     }
     ready_.notify_one();
     return PHALANX_SUBMIT_ACCEPTED;
