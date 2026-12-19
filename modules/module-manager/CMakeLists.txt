@@ -16,7 +16,7 @@ endif()
 if(NOT TARGET phalanx::sdk)
     include(FetchContent)
     FetchContent_Declare(phalanx
-        GIT_REPOSITORY https://github.com/Prdgi/Phalanx_test_claude_2.git
+        GIT_REPOSITORY https://github.com/Prdgi/Phalanx.git
         GIT_TAG main
         GIT_SHALLOW TRUE
         FIND_PACKAGE_ARGS CONFIG)
