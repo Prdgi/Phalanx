@@ -77,7 +77,7 @@ std::string bytes_of(const phalanx_payload* payload) {
     if (payload == nullptr || payload->data == nullptr) {
         return std::string{""};
     }
-    return std::string(static_cast<const char*>(payload->data), payload->size);
+    return {static_cast<const char*>(payload->data), payload->size};
 }
 
 // A submitted payload's format, or "" for none, built like bytes_of.

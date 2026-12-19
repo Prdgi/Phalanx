@@ -29,11 +29,13 @@ const unsigned int quiet_abort = _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL
 namespace phalanx_tests {
 
 failing_allocations::failing_allocations(std::size_t succeeding) noexcept {
-    this_thread = {true, succeeding, false};
+    this_thread = {.limited = true, .remaining = succeeding, .failed = false};
 }
 
 failing_allocations::~failing_allocations() { this_thread = {}; }
 
+// A member, not static, so it reads as asking this guard what it saw.
+// NOLINTNEXTLINE(readability-convert-member-functions-to-static)
 bool failing_allocations::failed() const noexcept { return this_thread.failed; }
 
 } // namespace phalanx_tests
@@ -50,7 +52,8 @@ void* operator new(std::size_t size) {
         --this_thread.remaining;
     }
     // A zero-byte request still returns a unique pointer.
-    void* const block = std::malloc(size == 0 ? 1 : size); // NOLINT(cppcoreguidelines-no-malloc)
+    // NOLINTNEXTLINE(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)
+    void* const block = std::malloc(size == 0 ? 1 : size);
     if (block == nullptr) {
         throw std::bad_alloc{};
     }
