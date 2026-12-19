@@ -6,14 +6,17 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <cstddef>
 #include <deque>
+#include <latch>
 #include <limits>
 #include <memory>
 #include <semaphore>
 #include <string>
+#include <thread>
 #include <vector>
 
 extern "C" phalanx_register_result
@@ -38,8 +41,8 @@ struct counter {
 };
 
 // Records a label for each observer as it runs; each observer is named by its
-// label. Entries live in a deque so the address handed over as user data never
-// moves.
+// label, unless it is only labelled. Entries live in a deque so the address handed over as user
+// data never moves.
 struct recorder {
     struct observed {
         recorder* owner;
@@ -62,8 +65,18 @@ struct recorder {
         return {entry.path.c_str(), stage, &record, &entry, name, run_before, run_after};
     }
 
-    // A Handle observer, labelled with its path.
-    phalanx_observer_decl on(const char* path) { return on(path, PHALANX_STAGE_HANDLE, path); }
+    // An observer with no name, for a label that is not a valid name, such as
+    // one with a space or a '/'.
+    phalanx_observer_decl labelled(const char* path, phalanx_stage stage, const char* label) {
+        auto declared = on(path, stage, label);
+        declared.observer_name = nullptr;
+        return declared;
+    }
+
+    // A Handle observer with no name, labelled with its path.
+    phalanx_observer_decl on(const char* path) {
+        return labelled(path, PHALANX_STAGE_HANDLE, path);
+    }
 
     // A Handle observer on /a with no name.
     phalanx_observer_decl unnamed(const char* label) {
@@ -108,7 +121,8 @@ std::vector<std::byte> bytes_of(std::string_view text) {
 // Connects a module and keeps its C module surface, for tests that call the C
 // surface directly.
 const phalanx_module_surface& connect_c(phalanx::instance& instance) {
-    const auto connection = instance.connect(phalanx::make_module_info("c-module", "1.0.0"));
+    const auto connection =
+        instance.connect(phalanx::make_module_info("Example", "c-module", "1.0.0"));
     REQUIRE(connection.surface != nullptr);
     return *connection.surface;
 }
@@ -126,7 +140,7 @@ constexpr std::array malformed_paths{
 };
 
 phalanx::module_surface connect(phalanx::instance& instance, const char* name = "example") {
-    const auto connection = instance.connect(phalanx::make_module_info(name, "1.0.0"));
+    const auto connection = instance.connect(phalanx::make_module_info("Example", name, "1.0.0"));
     REQUIRE(connection.result == phalanx::connect_result::accepted);
     REQUIRE(connection.surface != nullptr);
     return phalanx::module_surface{*connection.surface};
@@ -143,12 +157,68 @@ void require_registered(phalanx::module_surface surface, const phalanx_observer_
 
 TEST_CASE("connect refuses a module that fails the connect checks", "[instance]") {
     phalanx::instance instance;
-    const phalanx_module_info info{PHALANX_BOUNDARY_VERSION + 1, "example", "1.0.0"};
+    const phalanx_module_info info{PHALANX_BOUNDARY_VERSION + 1, "example", "1.0.0", "Example"};
 
     const auto connection = instance.connect(info);
 
     REQUIRE(connection.result == phalanx::connect_result::unsupported_boundary);
     REQUIRE(connection.surface == nullptr);
+}
+
+TEST_CASE("connect refuses a module whose provider and name are taken", "[instance]") {
+    phalanx::instance instance;
+    REQUIRE(instance.connect(phalanx::make_module_info("Example", "chat", "1.0.0")).result ==
+            phalanx::connect_result::accepted);
+
+    const auto again = instance.connect(phalanx::make_module_info("Example", "chat", "2.0.0"));
+
+    REQUIRE(again.result == phalanx::connect_result::name_taken);
+    REQUIRE(again.surface == nullptr);
+}
+
+TEST_CASE("connect accepts a taken name under another provider", "[instance]") {
+    phalanx::instance instance;
+    REQUIRE(instance.connect(phalanx::make_module_info("Example", "chat", "1.0.0")).result ==
+            phalanx::connect_result::accepted);
+
+    const auto other = instance.connect(phalanx::make_module_info("Acme", "chat", "1.0.0"));
+
+    REQUIRE(other.result == phalanx::connect_result::accepted);
+    REQUIRE(other.surface != nullptr);
+}
+
+TEST_CASE("a provider and name are taken only within their instance", "[instance]") {
+    const auto info = phalanx::make_module_info("Example", "chat", "1.0.0");
+    {
+        phalanx::instance earlier;
+        REQUIRE(earlier.connect(info).result == phalanx::connect_result::accepted);
+        phalanx::instance beside;
+        REQUIRE(beside.connect(info).result == phalanx::connect_result::accepted);
+    }
+    phalanx::instance later;
+
+    REQUIRE(later.connect(info).result == phalanx::connect_result::accepted);
+}
+
+TEST_CASE("of two modules connecting with one provider and name at once, one is accepted",
+          "[instance]") {
+    phalanx::instance instance;
+    const auto info = phalanx::make_module_info("Example", "chat", "1.0.0");
+    constexpr int attempts = 8;
+    std::latch start{attempts};
+    std::array<phalanx::connect_result, attempts> results{};
+    {
+        std::vector<std::jthread> threads;
+        for (int index = 0; index < attempts; ++index) {
+            threads.emplace_back([&, index] {
+                start.arrive_and_wait();
+                results[static_cast<std::size_t>(index)] = instance.connect(info).result;
+            });
+        }
+    }
+
+    REQUIRE(std::ranges::count(results, phalanx::connect_result::accepted) == 1);
+    REQUIRE(std::ranges::count(results, phalanx::connect_result::name_taken) == attempts - 1);
 }
 
 TEST_CASE("a submitted command runs the observer on its path once", "[instance]") {
@@ -324,9 +394,10 @@ TEST_CASE("an earlier stage runs first even on a deeper path", "[instance]") {
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    require_registered(surface, recording.on("/chat", PHALANX_STAGE_HANDLE, "Handle /chat"));
-    require_registered(surface, recording.on("/", PHALANX_STAGE_HANDLE, "Handle /"));
-    require_registered(surface, recording.on("/chat/say", PHALANX_STAGE_GATE, "Gate /chat/say"));
+    require_registered(surface, recording.labelled("/chat", PHALANX_STAGE_HANDLE, "Handle /chat"));
+    require_registered(surface, recording.labelled("/", PHALANX_STAGE_HANDLE, "Handle /"));
+    require_registered(surface,
+                       recording.labelled("/chat/say", PHALANX_STAGE_GATE, "Gate /chat/say"));
 
     REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
     instance.stop();
@@ -339,11 +410,12 @@ TEST_CASE("within each stage, shorter paths still run first", "[instance]") {
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
+    require_registered(
+        surface, recording.labelled("/chat/say", PHALANX_STAGE_CONCLUDE, "Conclude /chat/say"));
     require_registered(surface,
-                       recording.on("/chat/say", PHALANX_STAGE_CONCLUDE, "Conclude /chat/say"));
-    require_registered(surface, recording.on("/chat/say", PHALANX_STAGE_GATE, "Gate /chat/say"));
-    require_registered(surface, recording.on("/", PHALANX_STAGE_CONCLUDE, "Conclude /"));
-    require_registered(surface, recording.on("/chat", PHALANX_STAGE_GATE, "Gate /chat"));
+                       recording.labelled("/chat/say", PHALANX_STAGE_GATE, "Gate /chat/say"));
+    require_registered(surface, recording.labelled("/", PHALANX_STAGE_CONCLUDE, "Conclude /"));
+    require_registered(surface, recording.labelled("/chat", PHALANX_STAGE_GATE, "Gate /chat"));
 
     REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
     instance.stop();
@@ -356,9 +428,9 @@ TEST_CASE("stages with no matching observer are passed over", "[instance]") {
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);
-    require_registered(surface, recording.on("/a", PHALANX_STAGE_CONCLUDE, "Conclude /a"));
-    require_registered(surface, recording.on("/other", PHALANX_STAGE_GATE, "Gate /other"));
-    require_registered(surface, recording.on("/a", PHALANX_STAGE_PREPARE, "Prepare /a"));
+    require_registered(surface, recording.labelled("/a", PHALANX_STAGE_CONCLUDE, "Conclude /a"));
+    require_registered(surface, recording.labelled("/other", PHALANX_STAGE_GATE, "Gate /other"));
+    require_registered(surface, recording.labelled("/a", PHALANX_STAGE_PREPARE, "Prepare /a"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
@@ -521,17 +593,52 @@ TEST_CASE("an observer named \"\" has no name", "[instance]") {
     REQUIRE(recording.order == std::vector<std::string>{"Z", "Y", "X"});
 }
 
-TEST_CASE("a name with ':' names no observer", "[instance]") {
-    recorder recording; // Before the instance, so it outlives the worker.
+TEST_CASE("an observer whose name is not valid is refused and never runs", "[instance]") {
+    const char* const name =
+        GENERATE(as<const char*>{}, ":", "a:b", "Example:example:B", "a b", "a/b", "caf\xc3\xa9");
+    CAPTURE(name);
+    counter observed;
     phalanx::instance instance;
     const auto surface = connect(instance);
-    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "example:B"));
-    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "A", "example:B"));
+    auto declared = observed.on("/a");
+    declared.observer_name = name;
 
+    REQUIRE(surface.observe(declared) == phalanx::register_result::refused);
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
+    REQUIRE(observed.runs == 0);
+}
 
-    REQUIRE(recording.order == std::vector<std::string>{"example:B", "A"});
+TEST_CASE("a reference that is neither a name nor provider:module:observer is refused",
+          "[instance]") {
+    const char* const reference = GENERATE(as<const char*>{}, ":", "a:b", ":b", "a:", "::", "a::b",
+                                           ":a:b", "a:b:", "a:b:c:d", "a b", "P:m:o b", "P:m/x:o");
+    const bool before = GENERATE(true, false);
+    CAPTURE(reference, before);
+    counter observed;
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    auto declared = observed.on("/a");
+    (before ? declared.run_before : declared.run_after) = reference;
+
+    REQUIRE(surface.observe(declared) == phalanx::register_result::refused);
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+    REQUIRE(observed.runs == 0);
+}
+
+TEST_CASE("a bare name or provider:module:observer is a valid reference", "[instance]") {
+    const char* const reference =
+        GENERATE(as<const char*>{}, "check", "Example:example:check", "Acme:chat:log-1.x~");
+    CAPTURE(reference);
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    counter observed;
+    auto declared = observed.on("/a");
+    declared.run_before = reference;
+    declared.run_after = reference;
+
+    REQUIRE(surface.observe(declared) == phalanx::register_result::accepted);
 }
 
 TEST_CASE("a declaration never applies to its own observer", "[instance]") {
@@ -552,17 +659,17 @@ TEST_CASE("a declaration applies to every observer of the module with that name"
     phalanx::instance instance;
     const auto surface = connect(instance);
     require_registered(surface,
-                       recording.on("/a", PHALANX_STAGE_HANDLE, "after both", nullptr, "check"));
+                       recording.on("/a", PHALANX_STAGE_HANDLE, "after-both", nullptr, "check"));
     require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "check"));
     require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "check"));
-    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "before both", "check"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "before-both", "check"));
     require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "last"));
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
 
     REQUIRE(recording.order ==
-            std::vector<std::string>{"before both", "check", "check", "after both", "last"});
+            std::vector<std::string>{"before-both", "check", "check", "after-both", "last"});
 }
 
 TEST_CASE("an observer sharing a name follows the others with that name", "[instance]") {
@@ -621,8 +728,51 @@ TEST_CASE("a name refers only to observers of the declaring module", "[instance]
     REQUIRE(recording.order == std::vector<std::string>{"B", "A"});
 }
 
+TEST_CASE("a fully qualified name reaches another module's observer", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto other = connect(instance, "other");
+    const auto declaring = connect(instance, "declaring");
+    require_registered(other, recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+    require_registered(declaring, recording.on("/a", PHALANX_STAGE_HANDLE, "A", "Example:other:B"));
+
+    REQUIRE(declaring.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"A", "B"});
+}
+
+TEST_CASE("a fully qualified name of the declaring module is its bare name", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto surface = connect(instance);
+    require_registered(surface,
+                       recording.on("/a", PHALANX_STAGE_HANDLE, "A", nullptr, "Example:example:B"));
+    require_registered(surface, recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"B", "A"});
+}
+
+TEST_CASE("a fully qualified name reaches a module that connects later", "[instance]") {
+    recorder recording; // Before the instance, so it outlives the worker.
+    phalanx::instance instance;
+    const auto declaring = connect(instance, "declaring");
+    require_registered(declaring,
+                       recording.on("/a", PHALANX_STAGE_HANDLE, "A", nullptr, "Example:late:B"));
+    const auto late = connect(instance, "late");
+    require_registered(late, recording.on("/a", PHALANX_STAGE_HANDLE, "B"));
+
+    REQUIRE(declaring.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(recording.order == std::vector<std::string>{"B", "A"});
+}
+
 TEST_CASE("names are copied when an observer registers", "[instance]") {
-    constexpr auto long_name = "a name too long for any small-string buffer, so it is on the heap";
+    constexpr auto long_name = "a-name-too-long-for-any-small-string-buffer-so-it-is-on-the-heap";
     recorder recording; // Before the instance, so it outlives the worker.
     phalanx::instance instance;
     const auto surface = connect(instance);

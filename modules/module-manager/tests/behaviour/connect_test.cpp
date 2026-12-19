@@ -10,9 +10,10 @@ SCENARIO("module-manager connects to an instance") {
         WHEN("module-manager connects") {
             const bool accepted = instance.connect(*phalanx_module_info_module_manager());
 
-            THEN("it is accepted under its own name") {
+            THEN("it is accepted under its own provider and name") {
                 REQUIRE(accepted);
-                REQUIRE(instance.connected_modules() == std::vector<std::string>{"module-manager"});
+                REQUIRE(instance.connected_modules() ==
+                        std::vector<std::string>{"Phalanx:module-manager"});
             }
         }
     }

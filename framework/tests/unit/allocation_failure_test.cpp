@@ -6,6 +6,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
+#include <new>
 #include <string>
 #include <vector>
 
@@ -30,7 +31,8 @@ constexpr const char* long_path = "/a/path/long/enough/that/copying/it/always/al
 // Connects a module and keeps its C module surface: the allocation tests call
 // it directly, so nothing but the framework allocates during the call.
 const phalanx_module_surface& connect_c(phalanx::instance& instance) {
-    const auto connection = instance.connect(phalanx::make_module_info("c-module", "1.0.0"));
+    const auto connection =
+        instance.connect(phalanx::make_module_info("Example", "c-module", "1.0.0"));
     REQUIRE(connection.surface != nullptr);
     return *connection.surface;
 }
@@ -111,6 +113,29 @@ TEST_CASE("a registration that fails to allocate is refused and never runs", "[a
     REQUIRE(observed.runs == 1);
 }
 
+TEST_CASE("a registration naming another module's observer that fails to allocate is refused",
+          "[allocation]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    auto declared = observed.on(long_path);
+    declared.run_before = "Acme:a-module-name-long-enough-to-allocate:log";
+    declared.run_after = "Acme:chat:log";
+
+    const auto sweep = phalanx_tests::sweep_allocation_failures([&] {
+        return c_surface.register_observer(c_surface.module, &declared) ==
+               PHALANX_REGISTER_ACCEPTED;
+    });
+    const phalanx_command_decl command{long_path};
+    REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(sweep.refused > 1);
+    REQUIRE(sweep.accepted_despite_failure == 0);
+    REQUIRE(sweep.accepted_in_the_end);
+    REQUIRE(observed.runs == 1);
+}
+
 TEST_CASE("observers registered after a failed registration keep their declared order",
           "[allocation]") {
     phalanx::instance instance;
@@ -136,6 +161,27 @@ TEST_CASE("observers registered after a failed registration keep their declared 
     REQUIRE(sweep.refused > 0);
     REQUIRE(sweep.accepted_in_the_end);
     REQUIRE(recorded.order == std::vector<std::string>{"second", "first"});
+}
+
+TEST_CASE("a connect that fails to allocate leaves its provider and name free", "[allocation]") {
+    phalanx::instance instance;
+    const auto info =
+        phalanx::make_module_info("Example", "a-module-name-long-enough-to-allocate", "1.0.0");
+
+    const auto sweep = phalanx_tests::sweep_allocation_failures([&] {
+        try {
+            return instance.connect(info).result == phalanx::connect_result::accepted;
+        } catch (const std::bad_alloc&) {
+            return false;
+        }
+    });
+
+    // Every allocation connecting makes failed once, in turn, and none left the
+    // provider and name taken: the attempt with no failure was still accepted.
+    REQUIRE(sweep.refused > 1);
+    REQUIRE(sweep.accepted_despite_failure == 0);
+    REQUIRE(sweep.accepted_in_the_end);
+    REQUIRE(instance.connect(info).result == phalanx::connect_result::name_taken);
 }
 
 TEST_CASE("a fresh instance works after an earlier one refused a failed allocation",

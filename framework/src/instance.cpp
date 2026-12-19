@@ -1,4 +1,5 @@
 #include <phalanx/instance.hpp>
+#include <phalanx/names.hpp>
 
 #include <algorithm>
 #include <array>
@@ -34,8 +35,8 @@ struct observer_call {
     void* user_data;
 };
 
-// Stands for an observer name within one module, so ordering compares numbers
-// instead of copying strings under the lock.
+// Stands for a fully qualified observer name, provider:module:observer, so
+// ordering compares numbers instead of copying strings under the lock.
 using name_id = std::size_t;
 constexpr name_id no_name = std::numeric_limits<name_id>::max();
 
@@ -104,12 +105,6 @@ struct queued_command {
     std::string format;
 };
 
-// The bytes a path's levels may hold: the unreserved characters of a URI.
-bool unreserved(char byte) noexcept {
-    return (byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z') ||
-           (byte >= '0' && byte <= '9') || byte == '-' || byte == '.' || byte == '_' || byte == '~';
-}
-
 // Whether a path is "/" or one or more '/'-led levels, none empty, as
 // boundary.h defines. Nothing else is interpreted, so ".." and case pass as
 // they are.
@@ -137,11 +132,42 @@ bool well_formed(const phalanx_command_decl* command, const phalanx_payload* pay
            (payload == nullptr || payload->data != nullptr || payload->size == 0);
 }
 
-// A registration declares an observer at a valid path with a function to run.
-// The declaration is checked before it is read, so a null one is never
-// dereferenced, and the worker never calls a null function.
+bool absent(const char* text) noexcept { return text == nullptr || *text == '\0'; }
+
+// Null or "" for none, or else a valid name.
+bool valid_optional_name(const char* name) noexcept { return absent(name) || valid_name(name); }
+
+// Whether text is exactly three valid names joined by ':', as in
+// "Phalanx:module-manager:start".
+bool fully_qualified(std::string_view text) noexcept {
+    std::size_t parts = 0;
+    for (std::size_t start = 0;; ++parts) {
+        const auto end = std::min(text.find(':', start), text.size());
+        const auto part = text.substr(start, end - start);
+        if (part.empty() || !std::ranges::all_of(part, unreserved)) {
+            return false;
+        }
+        if (end == text.size()) {
+            return parts == 2;
+        }
+        start = end + 1;
+    }
+}
+
+// Null or "" for none, a bare name in the declaring module, or
+// "provider:module:observer" for an observer of any module.
+bool valid_reference(const char* reference) noexcept {
+    return absent(reference) || valid_name(reference) || fully_qualified(reference);
+}
+
+// A registration declares an observer at a valid path with a function to run,
+// and only valid names. The declaration is checked before it is read, so a null
+// one is never dereferenced, and the worker never calls a null function; it is
+// checked before anything is locked or copied, so a refusal leaves nothing.
 bool well_formed(const phalanx_observer_decl* observer) noexcept {
-    return observer != nullptr && observer->run != nullptr && valid_path(observer->path);
+    return observer != nullptr && observer->run != nullptr && valid_path(observer->path) &&
+           valid_optional_name(observer->observer_name) && valid_reference(observer->run_before) &&
+           valid_reference(observer->run_after);
 }
 
 // The declared stage, or nothing when it is none of the stages. A module built
@@ -285,13 +311,20 @@ class instance::state {
 
   private:
     // What a module's opaque handle points to, so the C entry points find
-    // their instance. Its observer names map to ids unique within the
-    // instance, so equal names in different modules never match.
+    // their instance, and the provider and name that qualify its observers'
+    // names.
     struct module_record {
+        module_record(state* instance, const phalanx_module_info& info)
+            : owner{instance}, surface{this, &register_observer, &submit}, provider{info.provider},
+              name{info.name} {}
+
         state* owner;
         phalanx_module_surface surface;
-        std::map<std::string, name_id, std::less<>> names;
+        std::string provider;
+        std::string name;
     };
+
+    bool taken(const phalanx_module_info& info) const noexcept;
 
     static phalanx_register_result
     register_observer(void* module, const phalanx_observer_decl* declared) noexcept;
@@ -300,7 +333,7 @@ class instance::state {
 
     void add_observer(module_record& module, const phalanx_observer_decl& declared,
                       phalanx_stage stage);
-    name_id intern(module_record& module, const char* name);
+    name_id intern(const module_record& module, const char* name);
     phalanx_submit_result enqueue(const char* path, const phalanx_payload* payload);
     bool next(queued_command& command);
     std::vector<observer_call> matching(const std::string& path, phalanx_stage stage);
@@ -313,6 +346,9 @@ class instance::state {
     std::deque<queued_command> commands_;
     std::deque<observer> observers_;
     std::vector<std::unique_ptr<module_record>> modules_;
+    // Every fully qualified observer name seen so far, by any module, so a
+    // declaration can name an observer of a module that connects later.
+    std::map<std::string, name_id, std::less<>> names_;
     name_id next_name_ = 0;
     bool stopping_ = false;
     std::thread worker_; // Last, so it starts only once everything it uses exists.
@@ -323,11 +359,24 @@ connection instance::state::connect(const phalanx_module_info& info) {
     if (result != connect_result::accepted) {
         return {result, nullptr};
     }
+    // Built before the lock, so a failed allocation leaves nothing behind. The
+    // check and the insert share one lock, so two modules connecting with the
+    // same provider and name at once can never both be accepted.
+    auto record = std::make_unique<module_record>(this, info);
     const std::scoped_lock lock{mutex_};
-    auto& record = modules_.emplace_back(std::make_unique<module_record>());
-    record->owner = this;
-    record->surface = {record.get(), &register_observer, &submit};
-    return {result, &record->surface};
+    if (taken(info)) {
+        return {connect_result::name_taken, nullptr};
+    }
+    const auto& kept = modules_.emplace_back(std::move(record));
+    return {result, &kept->surface};
+}
+
+// Whether a connected module already has this provider and name. Called with
+// the lock held.
+bool instance::state::taken(const phalanx_module_info& info) const noexcept {
+    return std::ranges::any_of(modules_, [&info](const auto& module) {
+        return module->provider == info.provider && module->name == info.name;
+    });
 }
 
 void instance::state::stop() {
@@ -379,23 +428,29 @@ void instance::state::add_observer(module_record& module, const phalanx_observer
                             order);
 }
 
-// The id of one of a module's observer names, allocated on first use so a
-// declaration can name an observer registered later. Null and "" mean no name.
-// A name with ':' is reserved for naming another module's observers
-// (https://github.com/Prdgi/Phalanx/issues/57), so it names no
-// observer. A new name's key is built in place from the pointer, never moved.
-// Called with the lock held.
-name_id instance::state::intern(module_record& module, const char* name) {
+// The id of a fully qualified observer name, allocated on first use so a
+// declaration can name an observer registered later, in any module. Null and
+// "" mean no name. A bare name is qualified with the declaring module's
+// provider and name; a name with ':' is already fully qualified, since
+// well_formed allows no other form. The key is built in one string, from its
+// first part, and copied into the table, never default-constructed or moved:
+// MSVC's debug library allocates even in those noexcept constructors, where a
+// failure could only end the process. Called with the lock held.
+name_id instance::state::intern(const module_record& module, const char* name) {
     const std::string_view text = name == nullptr ? std::string_view{} : std::string_view{name};
-    if (text.empty() || text.find(':') != std::string_view::npos) {
+    if (text.empty()) {
         return no_name;
     }
-    if (const auto found = module.names.find(text); found != module.names.end()) {
-        return found->second;
+    const bool bare = text.find(':') == std::string_view::npos;
+    std::string qualified{bare ? std::string_view{module.provider} : text};
+    if (bare) {
+        qualified.append(1, ':').append(module.name).append(1, ':').append(text);
     }
-    module.names.emplace(std::piecewise_construct, std::forward_as_tuple(text.data(), text.size()),
-                         std::forward_as_tuple(next_name_));
-    return next_name_++;
+    const auto [entry, added] = names_.try_emplace(qualified, next_name_);
+    if (added) {
+        ++next_name_;
+    }
+    return entry->second;
 }
 
 // Noexcept because it is called from C: a submission the framework cannot

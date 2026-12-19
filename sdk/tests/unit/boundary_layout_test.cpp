@@ -26,8 +26,8 @@
 static_assert(offsetof(phalanx_module_info, boundary_version) == 0);
 static_assert(std::is_same_v<decltype(phalanx_module_info::boundary_version), std::int32_t>);
 
-static_assert(PHALANX_BOUNDARY_VERSION == 2,
-              "The pins below describe boundary version 2: redo them for the new version");
+static_assert(PHALANX_BOUNDARY_VERSION == 3,
+              "The pins below describe boundary version 3: redo them for the new version");
 
 namespace {
 
@@ -47,115 +47,119 @@ template <typename T, std::size_t N>
 constexpr bool has_fields =
     accepts<T>(std::make_index_sequence<N>{}) && !accepts<T>(std::make_index_sequence<N + 1>{});
 
-struct module_info_v2 {
+struct module_info_v3 {
     std::int32_t boundary_version;
     const char* name;
     const char* version;
+    const char* provider;
 };
-static_assert(sizeof(phalanx_module_info) == sizeof(module_info_v2));
-static_assert(has_fields<phalanx_module_info, 3> && has_fields<module_info_v2, 3>);
-static_assert(std::is_same_v<decltype(phalanx_module_info::name), decltype(module_info_v2::name)>);
-static_assert(offsetof(phalanx_module_info, name) == offsetof(module_info_v2, name));
+static_assert(sizeof(phalanx_module_info) == sizeof(module_info_v3));
+static_assert(has_fields<phalanx_module_info, 4> && has_fields<module_info_v3, 4>);
+static_assert(std::is_same_v<decltype(phalanx_module_info::name), decltype(module_info_v3::name)>);
+static_assert(offsetof(phalanx_module_info, name) == offsetof(module_info_v3, name));
 static_assert(
-    std::is_same_v<decltype(phalanx_module_info::version), decltype(module_info_v2::version)>);
-static_assert(offsetof(phalanx_module_info, version) == offsetof(module_info_v2, version));
+    std::is_same_v<decltype(phalanx_module_info::version), decltype(module_info_v3::version)>);
+static_assert(offsetof(phalanx_module_info, version) == offsetof(module_info_v3, version));
+static_assert(
+    std::is_same_v<decltype(phalanx_module_info::provider), decltype(module_info_v3::provider)>);
+static_assert(offsetof(phalanx_module_info, provider) == offsetof(module_info_v3, provider));
 
-struct payload_v2 {
+struct payload_v3 {
     const void* data;
     std::size_t size;
     const char* format;
 };
-static_assert(sizeof(phalanx_payload) == sizeof(payload_v2));
-static_assert(has_fields<phalanx_payload, 3> && has_fields<payload_v2, 3>);
-static_assert(std::is_same_v<decltype(phalanx_payload::data), decltype(payload_v2::data)>);
-static_assert(offsetof(phalanx_payload, data) == offsetof(payload_v2, data));
-static_assert(std::is_same_v<decltype(phalanx_payload::size), decltype(payload_v2::size)>);
-static_assert(offsetof(phalanx_payload, size) == offsetof(payload_v2, size));
-static_assert(std::is_same_v<decltype(phalanx_payload::format), decltype(payload_v2::format)>);
-static_assert(offsetof(phalanx_payload, format) == offsetof(payload_v2, format));
+static_assert(sizeof(phalanx_payload) == sizeof(payload_v3));
+static_assert(has_fields<phalanx_payload, 3> && has_fields<payload_v3, 3>);
+static_assert(std::is_same_v<decltype(phalanx_payload::data), decltype(payload_v3::data)>);
+static_assert(offsetof(phalanx_payload, data) == offsetof(payload_v3, data));
+static_assert(std::is_same_v<decltype(phalanx_payload::size), decltype(payload_v3::size)>);
+static_assert(offsetof(phalanx_payload, size) == offsetof(payload_v3, size));
+static_assert(std::is_same_v<decltype(phalanx_payload::format), decltype(payload_v3::format)>);
+static_assert(offsetof(phalanx_payload, format) == offsetof(payload_v3, format));
 
-struct command_decl_v2 {
+struct command_decl_v3 {
     const char* path;
 };
-static_assert(sizeof(phalanx_command_decl) == sizeof(command_decl_v2));
-static_assert(has_fields<phalanx_command_decl, 1> && has_fields<command_decl_v2, 1>);
+static_assert(sizeof(phalanx_command_decl) == sizeof(command_decl_v3));
+static_assert(has_fields<phalanx_command_decl, 1> && has_fields<command_decl_v3, 1>);
 static_assert(
-    std::is_same_v<decltype(phalanx_command_decl::path), decltype(command_decl_v2::path)>);
-static_assert(offsetof(phalanx_command_decl, path) == offsetof(command_decl_v2, path));
+    std::is_same_v<decltype(phalanx_command_decl::path), decltype(command_decl_v3::path)>);
+static_assert(offsetof(phalanx_command_decl, path) == offsetof(command_decl_v3, path));
 
-struct command_surface_v2 {
+struct command_surface_v3 {
     const phalanx_payload* payload;
 };
-static_assert(sizeof(phalanx_command_surface) == sizeof(command_surface_v2));
-static_assert(has_fields<phalanx_command_surface, 1> && has_fields<command_surface_v2, 1>);
+static_assert(sizeof(phalanx_command_surface) == sizeof(command_surface_v3));
+static_assert(has_fields<phalanx_command_surface, 1> && has_fields<command_surface_v3, 1>);
 static_assert(std::is_same_v<decltype(phalanx_command_surface::payload),
-                             decltype(command_surface_v2::payload)>);
-static_assert(offsetof(phalanx_command_surface, payload) == offsetof(command_surface_v2, payload));
+                             decltype(command_surface_v3::payload)>);
+static_assert(offsetof(phalanx_command_surface, payload) == offsetof(command_surface_v3, payload));
 
-using observer_fn_v2 = void (*)(const phalanx_command_surface*, void*);
-static_assert(std::is_same_v<phalanx_observer_fn, observer_fn_v2>);
+using observer_fn_v3 = void (*)(const phalanx_command_surface*, void*);
+static_assert(std::is_same_v<phalanx_observer_fn, observer_fn_v3>);
 
-struct observer_decl_v2 {
+struct observer_decl_v3 {
     const char* path;
     phalanx_stage stage;
-    observer_fn_v2 run;
+    observer_fn_v3 run;
     void* user_data;
     const char* observer_name;
     const char* run_before;
     const char* run_after;
 };
-static_assert(sizeof(phalanx_observer_decl) == sizeof(observer_decl_v2));
-static_assert(has_fields<phalanx_observer_decl, 7> && has_fields<observer_decl_v2, 7>);
+static_assert(sizeof(phalanx_observer_decl) == sizeof(observer_decl_v3));
+static_assert(has_fields<phalanx_observer_decl, 7> && has_fields<observer_decl_v3, 7>);
 static_assert(
-    std::is_same_v<decltype(phalanx_observer_decl::path), decltype(observer_decl_v2::path)>);
-static_assert(offsetof(phalanx_observer_decl, path) == offsetof(observer_decl_v2, path));
+    std::is_same_v<decltype(phalanx_observer_decl::path), decltype(observer_decl_v3::path)>);
+static_assert(offsetof(phalanx_observer_decl, path) == offsetof(observer_decl_v3, path));
 static_assert(
-    std::is_same_v<decltype(phalanx_observer_decl::stage), decltype(observer_decl_v2::stage)>);
-static_assert(offsetof(phalanx_observer_decl, stage) == offsetof(observer_decl_v2, stage));
+    std::is_same_v<decltype(phalanx_observer_decl::stage), decltype(observer_decl_v3::stage)>);
+static_assert(offsetof(phalanx_observer_decl, stage) == offsetof(observer_decl_v3, stage));
 static_assert(
-    std::is_same_v<decltype(phalanx_observer_decl::run), decltype(observer_decl_v2::run)>);
-static_assert(offsetof(phalanx_observer_decl, run) == offsetof(observer_decl_v2, run));
+    std::is_same_v<decltype(phalanx_observer_decl::run), decltype(observer_decl_v3::run)>);
+static_assert(offsetof(phalanx_observer_decl, run) == offsetof(observer_decl_v3, run));
 static_assert(std::is_same_v<decltype(phalanx_observer_decl::user_data),
-                             decltype(observer_decl_v2::user_data)>);
-static_assert(offsetof(phalanx_observer_decl, user_data) == offsetof(observer_decl_v2, user_data));
+                             decltype(observer_decl_v3::user_data)>);
+static_assert(offsetof(phalanx_observer_decl, user_data) == offsetof(observer_decl_v3, user_data));
 static_assert(std::is_same_v<decltype(phalanx_observer_decl::observer_name),
-                             decltype(observer_decl_v2::observer_name)>);
+                             decltype(observer_decl_v3::observer_name)>);
 static_assert(offsetof(phalanx_observer_decl, observer_name) ==
-              offsetof(observer_decl_v2, observer_name));
+              offsetof(observer_decl_v3, observer_name));
 static_assert(std::is_same_v<decltype(phalanx_observer_decl::run_before),
-                             decltype(observer_decl_v2::run_before)>);
+                             decltype(observer_decl_v3::run_before)>);
 static_assert(offsetof(phalanx_observer_decl, run_before) ==
-              offsetof(observer_decl_v2, run_before));
+              offsetof(observer_decl_v3, run_before));
 static_assert(std::is_same_v<decltype(phalanx_observer_decl::run_after),
-                             decltype(observer_decl_v2::run_after)>);
-static_assert(offsetof(phalanx_observer_decl, run_after) == offsetof(observer_decl_v2, run_after));
+                             decltype(observer_decl_v3::run_after)>);
+static_assert(offsetof(phalanx_observer_decl, run_after) == offsetof(observer_decl_v3, run_after));
 
-struct module_surface_v2 {
+struct module_surface_v3 {
     void* module;
     phalanx_register_result (*register_observer)(void*, const phalanx_observer_decl*);
     phalanx_submit_result (*submit)(void*, const phalanx_command_decl*, const phalanx_payload*);
 };
-static_assert(sizeof(phalanx_module_surface) == sizeof(module_surface_v2));
-static_assert(has_fields<phalanx_module_surface, 3> && has_fields<module_surface_v2, 3>);
+static_assert(sizeof(phalanx_module_surface) == sizeof(module_surface_v3));
+static_assert(has_fields<phalanx_module_surface, 3> && has_fields<module_surface_v3, 3>);
 static_assert(
-    std::is_same_v<decltype(phalanx_module_surface::module), decltype(module_surface_v2::module)>);
-static_assert(offsetof(phalanx_module_surface, module) == offsetof(module_surface_v2, module));
+    std::is_same_v<decltype(phalanx_module_surface::module), decltype(module_surface_v3::module)>);
+static_assert(offsetof(phalanx_module_surface, module) == offsetof(module_surface_v3, module));
 static_assert(std::is_same_v<decltype(phalanx_module_surface::register_observer),
-                             decltype(module_surface_v2::register_observer)>);
+                             decltype(module_surface_v3::register_observer)>);
 static_assert(offsetof(phalanx_module_surface, register_observer) ==
-              offsetof(module_surface_v2, register_observer));
+              offsetof(module_surface_v3, register_observer));
 static_assert(
-    std::is_same_v<decltype(phalanx_module_surface::submit), decltype(module_surface_v2::submit)>);
-static_assert(offsetof(phalanx_module_surface, submit) == offsetof(module_surface_v2, submit));
+    std::is_same_v<decltype(phalanx_module_surface::submit), decltype(module_surface_v3::submit)>);
+static_assert(offsetof(phalanx_module_surface, submit) == offsetof(module_surface_v3, submit));
 
 } // namespace
 
 // An enumerator's value is part of the surface: a module built against an older
 // header passes and compares the numbers it was compiled with. Each switch names
-// every enumerator of version 2 and has no default, so an added one fails it.
+// every enumerator of version 3 and has no default, so an added one fails it.
 namespace {
 
-constexpr bool is_v2(phalanx_stage stage) {
+constexpr bool is_v3(phalanx_stage stage) {
     switch (stage) {
     case PHALANX_STAGE_GATE:
     case PHALANX_STAGE_PREPARE:
@@ -166,7 +170,7 @@ constexpr bool is_v2(phalanx_stage stage) {
     return false;
 }
 
-constexpr bool is_v2(phalanx_submit_result result) {
+constexpr bool is_v3(phalanx_submit_result result) {
     switch (result) {
     case PHALANX_SUBMIT_ACCEPTED:
     case PHALANX_SUBMIT_REFUSED:
@@ -175,7 +179,7 @@ constexpr bool is_v2(phalanx_submit_result result) {
     return false;
 }
 
-constexpr bool is_v2(phalanx_register_result result) {
+constexpr bool is_v3(phalanx_register_result result) {
     switch (result) {
     case PHALANX_REGISTER_ACCEPTED:
     case PHALANX_REGISTER_REFUSED:
@@ -186,8 +190,8 @@ constexpr bool is_v2(phalanx_register_result result) {
 
 } // namespace
 
-static_assert(is_v2(PHALANX_STAGE_GATE) && is_v2(PHALANX_SUBMIT_ACCEPTED) &&
-              is_v2(PHALANX_REGISTER_ACCEPTED));
+static_assert(is_v3(PHALANX_STAGE_GATE) && is_v3(PHALANX_SUBMIT_ACCEPTED) &&
+              is_v3(PHALANX_REGISTER_ACCEPTED));
 static_assert(PHALANX_STAGE_GATE == 0);
 static_assert(PHALANX_STAGE_PREPARE == 1);
 static_assert(PHALANX_STAGE_HANDLE == 2);

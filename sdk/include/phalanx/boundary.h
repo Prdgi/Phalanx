@@ -31,13 +31,20 @@ extern "C" {
  * `phalanx_module_info_<id>(void)` returns `const phalanx_module_info*`; and
  * the framework checks the version before it reads any other field.
  */
-#define PHALANX_BOUNDARY_VERSION 2
+#define PHALANX_BOUNDARY_VERSION 3
 
 /**
  * @brief What a module declares about itself when it connects.
  *
- * Changing it raises #PHALANX_BOUNDARY_VERSION, except that its first field
- * never changes.
+ * A module is known by its provider and name together: no two modules of one
+ * instance share both. A valid provider or module name is one or more of the
+ * unreserved characters A-Z, a-z, 0-9, '-', '.', '_' and '~', the same set a
+ * path level holds, so it never contains ':' or '/'. Names are compared byte
+ * for byte: case matters, so "Phalanx" and "phalanx" are two providers. The
+ * framework refuses a module whose provider or name is missing or not valid.
+ *
+ * Fields are only ever appended, and changing it raises
+ * #PHALANX_BOUNDARY_VERSION, except that its first field never changes.
  */
 typedef struct phalanx_module_info {
     /**
@@ -46,10 +53,19 @@ typedef struct phalanx_module_info {
      * always an int32_t, whatever the version.
      */
     int32_t boundary_version;
-    /** @brief The module's name, unique within an instance. Never null. */
+    /**
+     * @brief The module's name, such as "module-manager". Never null or "",
+     * and valid as phalanx_module_info describes.
+     */
     const char* name;
-    /** @brief The module's own version, such as "1.2.0". Never null. */
+    /** @brief The module's own version, such as "1.2.0". Never null or "". */
     const char* version;
+    /**
+     * @brief Who supplies the module, such as "Phalanx" for the modules that
+     * ship with the framework. Never null or "", and valid as
+     * phalanx_module_info describes.
+     */
+    const char* provider;
 } phalanx_module_info;
 
 /**
@@ -183,28 +199,33 @@ typedef struct phalanx_observer_decl {
     /**
      * @brief The observer's name, such as "check", or null or "" for none.
      *
-     * Unique within the module that registers it; a module's other observers
-     * use it to run before or after this one. A name never contains ':',
-     * which is reserved for naming another module's observers. The framework
-     * copies the string, so it need only stay valid during registration.
+     * Other observers use it to run before or after this one. A valid name is
+     * one or more of the unreserved characters A-Z, a-z, 0-9, '-', '.', '_'
+     * and '~', as phalanx_module_info describes for module names, so it never
+     * contains ':'; the framework refuses an observer whose name is not valid.
+     * Names are compared byte for byte. Several observers of one module may
+     * share a name: a declaration naming it then applies to all of them. The
+     * framework copies the string, so it need only stay valid during
+     * registration.
      */
     const char* observer_name;
     /**
-     * @brief The name of an observer, in the same module, that this observer
-     * runs before, or null or "" for none.
+     * @brief The observer this observer runs before, or null or "" for none.
      *
-     * It applies to every observer of the module with that name on the same
-     * path in the same stage, never to this observer itself. Naming no such
-     * observer has no effect. A name with ':' names no observer: it is
-     * reserved for naming another module's observers. The framework copies
-     * the string, so it need only stay valid during registration.
+     * Either a bare name, such as "check", for observers of the same module
+     * with that name, or a fully qualified name, provider:module:observer, such
+     * as "Phalanx:module-manager:check". Anything else, such as
+     * "module-manager:check", is refused. It applies to every observer with
+     * that name on the same path in the same stage, never to this observer
+     * itself. Naming no such observer has no effect. The framework copies the
+     * string, so it need only stay valid during registration.
      */
     const char* run_before;
     /**
-     * @brief The name of an observer, in the same module, that this observer
-     * runs after, or null or "" for none.
+     * @brief The observer this observer runs after, or null or "" for none.
      *
-     * It follows the same rules as #run_before.
+     * A bare name or provider:module:observer, following the same rules as
+     * phalanx_observer_decl::run_before.
      */
     const char* run_after;
 } phalanx_observer_decl;
@@ -228,8 +249,8 @@ typedef enum phalanx_submit_result {
 typedef enum phalanx_register_result {
     PHALANX_REGISTER_ACCEPTED, /**< @brief Registered. */
     PHALANX_REGISTER_REFUSED,  /**< @brief Not registered, for example for a null module handle,
-                                  a null function, an invalid path, an invalid stage or
-                                  because memory ran out. */
+                                  a null function, an invalid path, an invalid stage, an
+                                  invalid name or reference, or because memory ran out. */
 } phalanx_register_result;
 
 /**
@@ -256,8 +277,11 @@ typedef struct phalanx_module_surface {
      * value other than this surface's own handle is undefined behaviour.
      * @param observer The observer to register. Refused if null, if its
      * function is null, if its path is not valid (see
-     * phalanx_command_decl::path), or if its stage is not valid (see
-     * phalanx_observer_decl::stage). A refused observer never runs.
+     * phalanx_command_decl::path), if its stage is not valid (see
+     * phalanx_observer_decl::stage), if its name is not valid (see
+     * phalanx_observer_decl::observer_name), or if a run-before or run-after
+     * reference is neither a valid name nor provider:module:observer (see
+     * phalanx_observer_decl::run_before). A refused observer never runs.
      * @return Whether the observer was registered.
      */
     phalanx_register_result (*register_observer)(void* module,

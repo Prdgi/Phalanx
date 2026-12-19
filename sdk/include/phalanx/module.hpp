@@ -19,12 +19,16 @@ inline constexpr std::int32_t boundary_version = PHALANX_BOUNDARY_VERSION;
  * @brief Builds the declaration a module makes when it connects, stamped with
  * the boundary version this SDK describes.
  *
- * @param name The module's name, unique within an instance.
+ * @param provider Who supplies the module, such as "Phalanx". Valid as
+ * phalanx::valid_name defines.
+ * @param name The module's name. Valid as phalanx::valid_name defines; no two
+ * modules of an instance share both provider and name.
  * @param version The module's own version.
  * @return The declaration to hand to the framework.
  */
-constexpr phalanx_module_info make_module_info(const char* name, const char* version) noexcept {
-    return phalanx_module_info{boundary_version, name, version};
+constexpr phalanx_module_info make_module_info(const char* provider, const char* name,
+                                               const char* version) noexcept {
+    return phalanx_module_info{boundary_version, name, version, provider};
 }
 
 /// Whether the framework took a submitted command.
@@ -59,8 +63,11 @@ class module_surface {
      * run-after declarations give, and otherwise in the order they registered.
      * @param observer The observer, declared as plain data. The framework copies it.
      * Refused if its function is null, its path is not valid (see
-     * phalanx_command_decl::path) or its stage is not valid (see
-     * phalanx_observer_decl::stage). Also refused, never thrown, when the
+     * phalanx_command_decl::path), its stage is not valid (see
+     * phalanx_observer_decl::stage), its name is not valid (see
+     * phalanx_observer_decl::observer_name), or a run-before or run-after
+     * reference is neither a valid name nor provider:module:observer (see
+     * phalanx_observer_decl::run_before). Also refused, never thrown, when the
      * framework runs out of memory.
      * @return Whether the observer was registered.
      */

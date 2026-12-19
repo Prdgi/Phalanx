@@ -17,16 +17,24 @@ The data a command carries, with the format tag its submitter set, which the fra
 _Avoid_: Body, arguments, message
 
 **Observer**:
-A handler that a module registers with the framework to handle a command. It has a name unique within its module, which other observers use to run before or after it.
+A handler that a module registers with the framework to handle a command. It may have a name, which other observers use to run before or after it; several observers of one module may share a name.
 _Avoid_: Handler, listener, service
+
+**Qualified name**:
+An observer's name with its module's provider and name in front, as `provider:module:observer`, such as `Phalanx:module-manager:check`, by which observers of other modules run before or after it. Like the name it qualifies, it stands for every observer of that module with that name, so it does not single out one observer.
+_Avoid_: Full name, FQN, address
 
 **Follow-on command**:
 A command an observer attaches to the original command it is processing, queued once after the original's stages finish, so that a reply or result is routed on as a new command. It inherits the original's metadata, records the original's id, and carries a read-only copy of the original's context. A fixed depth limit stops runaway chains.
 _Avoid_: Callback, response, reply
 
 **Module**:
-A unit of functionality that provides one or more observers, and may pass commands into the framework. It has a name unique within its instance and a version, and the framework calls its hooks when it starts, stops and reloads. Stopping waits for its running observers to finish and keeps the state it saves; reloading replaces it with a new version that gets that state back, so two versions never run at once.
+A unit of functionality that provides one or more observers, and may pass commands into the framework. It has a provider and a name, which together are unique within its instance, and a version, and the framework calls its hooks when it starts, stops and reloads. Stopping waits for its running observers to finish and keeps the state it saves; reloading replaces it with a new version that gets that state back, so two versions never run at once.
 _Avoid_: Plugin, component, extension, adaptor
+
+**Provider**:
+Who supplies a module, such as `Phalanx` for the modules that ship with the framework. A module names its provider when it connects, and is known by its provider and name together, so two providers may each have a module of the same name. A provider name, like a module or observer name, is made of letters, digits, `-`, `.`, `_` or `~`, and never contains `:`.
+_Avoid_: Vendor, publisher, author, owner
 
 **Boundary version**:
 The version of the stable C surface a module was built against, raised on every change to that surface, which the module declares when it connects and the framework refuses if it does not support it. Compiled-in and loaded modules alike reach the framework through this surface, by way of a C++ wrapper.
@@ -45,7 +53,7 @@ The shared store, separate from the payload, that observers read and write while
 _Avoid_: State, session, environment
 
 **Failure mark**:
-A record, kept with a command while it is processed, that one of its observers failed, naming that observer and why, so that later observers can check it. An observer gets one by throwing or by marking its own failure.
+A record, kept with a command while it is processed, that one of its observers failed, naming that observer and why, so that later observers can check it. An observer gets one by throwing or by marking its own failure. How a failure mark names one observer, when several may share a qualified name, is still to be settled.
 _Avoid_: Error, fault, exception
 
 **Manifest**:

@@ -8,9 +8,10 @@ extern "C" int phalanx_sdk_compiles_as_c(void);
 extern "C" int phalanx_sdk_module_surface_works_in_c(void);
 
 TEST_CASE("make_module_info stamps the SDK's boundary version", "[module]") {
-    constexpr auto info = phalanx::make_module_info("example", "1.0.0");
+    constexpr auto info = phalanx::make_module_info("Example", "example", "1.0.0");
 
     STATIC_REQUIRE(info.boundary_version == PHALANX_BOUNDARY_VERSION);
+    REQUIRE(std::string_view{info.provider} == "Example");
     REQUIRE(std::string_view{info.name} == "example");
     REQUIRE(std::string_view{info.version} == "1.0.0");
 }

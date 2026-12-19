@@ -13,6 +13,7 @@ target_compile_features(phalanx-sdk INTERFACE cxx_std_20)
 if(PHALANX_BUILD_TESTS)
     phalanx_add_test_suite(sdk KIND unit
         SOURCES tests/unit/module_info_test.cpp tests/unit/command_test.cpp
+            tests/unit/names_test.cpp
             tests/unit/boundary_c_test.c
             # Compile-time pins only: it fails to build when the C surface
             # changes without a boundary version raise.

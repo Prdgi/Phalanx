@@ -35,9 +35,9 @@ struct counting_module {
 };
 
 // A module that records a label for each of its observers as it runs, so a
-// test can see the order they ran in. Each observer is named by its label. Each
-// observer gets its own entry, kept in a deque so the address handed over as
-// user data never moves.
+// test can see the order they ran in. Each observer is named by its label,
+// unless it is only labelled. Each observer gets its own entry, kept in a
+// deque so the address handed over as user data never moves.
 struct recording_module {
     struct observed {
         recording_module* owner;
@@ -53,18 +53,32 @@ struct recording_module {
         ran.owner->order.push_back(ran.label);
     }
 
-    void observe(phalanx::module_surface surface, const char* path, phalanx_stage stage,
-                 const char* label, const char* run_before = nullptr,
-                 const char* run_after = nullptr) {
+    // An observer that records `label` and is named `name`, or has no name if
+    // it is null.
+    void named(phalanx::module_surface surface, const char* path, phalanx_stage stage,
+               const char* label, const char* name, const char* run_before = nullptr,
+               const char* run_after = nullptr) {
         auto& entry = observers.emplace_back(observed{this, path, label});
-        const char* const name = entry.label.c_str();
         REQUIRE(surface.observe({entry.path.c_str(), stage, &record, &entry, name, run_before,
                                  run_after}) == phalanx::register_result::accepted);
     }
 
-    // A Handle observer, labelled with its path.
+    void observe(phalanx::module_surface surface, const char* path, phalanx_stage stage,
+                 const char* label, const char* run_before = nullptr,
+                 const char* run_after = nullptr) {
+        named(surface, path, stage, label, label, run_before, run_after);
+    }
+
+    // An observer with no name, for a label that is not a valid name, such as
+    // one with a space or a '/'.
+    void labelled(phalanx::module_surface surface, const char* path, phalanx_stage stage,
+                  const char* label) {
+        named(surface, path, stage, label, nullptr);
+    }
+
+    // A Handle observer with no name, labelled with its path.
     void observe(phalanx::module_surface surface, const char* path) {
-        observe(surface, path, PHALANX_STAGE_HANDLE, path);
+        labelled(surface, path, PHALANX_STAGE_HANDLE, path);
     }
 };
 
@@ -88,7 +102,8 @@ struct reading_module {
 };
 
 phalanx::module_surface connect(phalanx::instance& instance) {
-    const auto connection = instance.connect(phalanx::make_module_info("counter", "1.0.0"));
+    const auto connection =
+        instance.connect(phalanx::make_module_info("Example", "counter", "1.0.0"));
     REQUIRE(connection.result == phalanx::connect_result::accepted);
     return phalanx::module_surface{*connection.surface};
 }
@@ -96,7 +111,8 @@ phalanx::module_surface connect(phalanx::instance& instance) {
 // Connects a module and keeps its C module surface, for scenarios that pass
 // what only a C module can: the C++ wrapper never passes a null declaration.
 const phalanx_module_surface& connect_c(phalanx::instance& instance) {
-    const auto connection = instance.connect(phalanx::make_module_info("c-module", "1.0.0"));
+    const auto connection =
+        instance.connect(phalanx::make_module_info("Example", "c-module", "1.0.0"));
     REQUIRE(connection.result == phalanx::connect_result::accepted);
     return *connection.surface;
 }
@@ -222,8 +238,8 @@ SCENARIO("stage order outranks path depth") {
         recording_module module; // Before the instance, so it outlives the worker.
         phalanx::instance instance;
         const auto surface = connect(instance);
-        module.observe(surface, "/chat", PHALANX_STAGE_HANDLE, "Handle /chat");
-        module.observe(surface, "/chat/say", PHALANX_STAGE_GATE, "Gate /chat/say");
+        module.labelled(surface, "/chat", PHALANX_STAGE_HANDLE, "Handle /chat");
+        module.labelled(surface, "/chat/say", PHALANX_STAGE_GATE, "Gate /chat/say");
 
         WHEN("a command for /chat/say is submitted") {
             REQUIRE(surface.submit("/chat/say") == phalanx::submit_result::accepted);
@@ -476,6 +492,69 @@ SCENARIO("an observer with an out-of-range stage is refused and never runs") {
                     REQUIRE(module.runs == 1);
                     REQUIRE(refused_module.runs == 0);
                 }
+            }
+        }
+    }
+}
+
+SCENARIO("an observer whose name contains ':' is refused and never runs") {
+    GIVEN("an instance with a module") {
+        phalanx::instance instance;
+        counting_module module;
+        const auto surface = connect(instance);
+
+        WHEN("the module registers an observer on /a named \"chat:say\"") {
+            const auto result =
+                surface.observe({"/a", PHALANX_STAGE_HANDLE, &counting_module::count, &module,
+                                 "chat:say", nullptr, nullptr});
+
+            THEN("the framework refuses it, and a command for /a never reaches it") {
+                REQUIRE(result == phalanx::register_result::refused);
+                REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+                instance.stop();
+                REQUIRE(module.runs == 0);
+            }
+        }
+
+        WHEN("the module registers an observer that runs after \"chat:log\"") {
+            const auto result =
+                surface.observe({"/a", PHALANX_STAGE_HANDLE, &counting_module::count, &module,
+                                 nullptr, nullptr, "chat:log"});
+
+            THEN("the framework refuses it, because a reference is a bare name or "
+                 "provider:module:observer") {
+                REQUIRE(result == phalanx::register_result::refused);
+                REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+                instance.stop();
+                REQUIRE(module.runs == 0);
+            }
+        }
+    }
+}
+
+SCENARIO("an observer is reached by its fully qualified name from another module") {
+    GIVEN("modules Acme:audit and Example:audit, each with an observer named \"log\" on /a") {
+        recording_module recording; // Before the instance, so it outlives the worker.
+        phalanx::instance instance;
+        const auto connect_as = [&instance](const char* provider, const char* name) {
+            const auto connection =
+                instance.connect(phalanx::make_module_info(provider, name, "1.0.0"));
+            REQUIRE(connection.result == phalanx::connect_result::accepted);
+            return phalanx::module_surface{*connection.surface};
+        };
+        const auto acme_audit = connect_as("Acme", "audit");
+        const auto example_audit = connect_as("Example", "audit");
+        const auto chat = connect_as("Acme", "chat");
+        recording.observe(acme_audit, "/a", PHALANX_STAGE_HANDLE, "log");
+        recording.named(example_audit, "/a", PHALANX_STAGE_HANDLE, "other-log", "log");
+
+        WHEN("Acme:chat registers \"say\" to run before \"Acme:audit:log\"") {
+            recording.observe(chat, "/a", PHALANX_STAGE_HANDLE, "say", "Acme:audit:log");
+            REQUIRE(chat.submit("/a") == phalanx::submit_result::accepted);
+            instance.stop();
+
+            THEN("\"say\" runs before Acme:audit's \"log\", and Example:audit's keeps its turn") {
+                REQUIRE(recording.order == std::vector<std::string>{"other-log", "say", "log"});
             }
         }
     }

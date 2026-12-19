@@ -38,6 +38,11 @@ class instance {
     /**
      * @brief Connects a module.
      *
+     * Applies phalanx::check_module, and also refuses a module whose provider
+     * and name a connected module already has, with connect_result::name_taken.
+     * The same name under another provider is accepted. Safe to call from
+     * several threads at once.
+     *
      * @param info The declaration the module makes.
      * @return Whether the module was accepted and, if so, its module surface.
      */

@@ -30,7 +30,8 @@ constexpr const char* long_path = "/a/path/long/enough/that/copying/it/always/al
 // Connects a module and keeps its C module surface, so that while allocations
 // fail, nothing but the framework allocates.
 const phalanx_module_surface& connect_c(phalanx::instance& instance) {
-    const auto connection = instance.connect(phalanx::make_module_info("c-module", "1.0.0"));
+    const auto connection =
+        instance.connect(phalanx::make_module_info("Example", "c-module", "1.0.0"));
     REQUIRE(connection.result == phalanx::connect_result::accepted);
     return *connection.surface;
 }
