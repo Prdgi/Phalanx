@@ -60,6 +60,8 @@ A C module fills a `phalanx_command_decl` and a `phalanx_payload` and passes bot
 
 `submit` refuses a command whose path is malformed. A path starts with `/` and names each level below it with letters, digits, `-`, `.`, `_` or `~`, so `/chat/say` is accepted but `chat`, `/chat/` and `/chat say` are refused; `phalanx_command_decl::path` in `boundary.h` has the full rule.
 
+`submit` also refuses a payload over its instance's size limit. The limit counts the payload's bytes and its format tag together, and a payload exactly at the limit is accepted. The host sets it when it creates the instance, in `phalanx::instance_options::payload_limit`; it is `phalanx::default_payload_limit`, 20 MiB, unless the host sets another. Pass larger data by reference instead.
+
 ## Declaring an observer
 
 A module declares an observer by filling a `phalanx_observer_decl` and passing it to `module_surface::observe`, or, in C, to the module surface's `register_observer`. The framework copies the declaration and its strings, so they need stay valid only during the call. Its fields are:

@@ -238,7 +238,8 @@ typedef struct phalanx_observer_decl {
 typedef enum phalanx_submit_result {
     PHALANX_SUBMIT_ACCEPTED, /**< @brief Queued for processing. */
     PHALANX_SUBMIT_REFUSED,  /**< @brief Not queued, for example because the instance stopped,
-                                the module handle is null or memory ran out. */
+                                the module handle is null, the payload is over the instance's
+                                size limit or memory ran out. */
 } phalanx_submit_result;
 
 /**
@@ -299,7 +300,11 @@ typedef struct phalanx_module_surface {
      * @param command The command. Refused if null, or if its path is not
      * valid; see phalanx_command_decl::path.
      * @param payload The command's payload, or null for an empty payload with
-     * no format. Refused if its data is null and its size is not 0.
+     * no format. Refused if its data is null and its size is not 0, or if it
+     * is over the instance's size limit: its size plus the length of its
+     * format, without the terminating '\0', may not exceed the limit the host
+     * set when it created the instance. The size is checked before any byte is
+     * read, and the format is read no further than the limit.
      * @return Whether the command was accepted.
      */
     phalanx_submit_result (*submit)(void* module, const phalanx_command_decl* command,
