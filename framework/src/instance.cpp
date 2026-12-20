@@ -480,11 +480,9 @@ phalanx_submit_result instance::state::submit(void* module, const phalanx_comman
         return owner.enqueue(command->path, payload);
     } catch (const std::bad_alloc&) {
         return PHALANX_SUBMIT_REFUSED;
-        // GCOVR_EXCL_START: needs a payload larger than a std::string can hold, which no buffer is
     } catch (const std::length_error&) {
         return PHALANX_SUBMIT_REFUSED;
     }
-    // GCOVR_EXCL_STOP
 }
 
 // Builds the command in place in the queue, under the lock, so that nothing is

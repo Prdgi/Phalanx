@@ -1189,7 +1189,7 @@ TEST_CASE("a command with no payload is never over the limit", "[instance]") {
     REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
 }
 
-TEST_CASE("a payload declaring a huge size is refused without reading its bytes", "[instance]") {
+TEST_CASE("a payload declaring a size over the limit is refused", "[instance]") {
     phalanx::instance instance;
     const auto& c_surface = connect_c(instance);
     const phalanx_command_decl command{"/a"};
@@ -1209,4 +1209,22 @@ TEST_CASE("an instance created without options refuses a payload over the defaul
 
     REQUIRE(c_surface.submit(c_surface.module, &command, &over) == PHALANX_SUBMIT_REFUSED);
     REQUIRE(phalanx::instance_options{}.max_payload_size == phalanx::default_max_payload_size);
+}
+
+// With no limit in the way, a declared size no std::string can hold reaches the
+// copy. It is refused there, and nothing is queued.
+TEST_CASE("a payload too large for any buffer is refused even with no limit", "[instance]") {
+    phalanx::instance instance{phalanx::instance_options{std::numeric_limits<std::size_t>::max()}};
+    const auto surface = connect(instance);
+    const auto& c_surface = connect_c(instance);
+    counter observed;
+    require_registered(surface, observed.on("/a"));
+    const phalanx_command_decl command{"/a"};
+    const std::byte one_byte{};
+    const phalanx_payload huge{&one_byte, std::numeric_limits<std::size_t>::max(), ""};
+
+    REQUIRE(c_surface.submit(c_surface.module, &command, &huge) == PHALANX_SUBMIT_REFUSED);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
 }
