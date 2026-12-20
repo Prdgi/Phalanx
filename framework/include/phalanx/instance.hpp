@@ -7,6 +7,7 @@
 #include <phalanx/boundary.h>
 #include <phalanx/framework.hpp>
 
+#include <cstddef>
 #include <memory>
 
 namespace phalanx {
@@ -19,6 +20,15 @@ struct connection {
     const phalanx_module_surface* surface;
 };
 
+/// The largest payload an instance accepts unless its host sets another limit.
+inline constexpr std::size_t default_max_payload_size = 20 * 1024 * 1024;
+
+/// What a host chooses about an instance when it creates it.
+struct instance_options {
+    /// The largest payload, in bytes, that the instance accepts at submission.
+    std::size_t max_payload_size = default_max_payload_size;
+};
+
 /**
  * @brief A running copy of the framework, with its own queue, worker and
  * module set.
@@ -28,7 +38,10 @@ struct connection {
  */
 class instance {
   public:
+    /// Creates an instance with the default options.
     instance();
+    /// @param options What the host chooses about the instance.
+    explicit instance(const instance_options& options);
     ~instance();
     instance(const instance&) = delete;
     instance& operator=(const instance&) = delete;

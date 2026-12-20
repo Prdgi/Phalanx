@@ -132,6 +132,13 @@ bool well_formed(const phalanx_command_decl* command, const phalanx_payload* pay
            (payload == nullptr || payload->data != nullptr || payload->size == 0);
 }
 
+// Whether a payload is no larger than a limit. Reads only its declared size,
+// never its bytes, so an oversize payload is refused before anything is
+// copied or allocated.
+bool within(const phalanx_payload* payload, std::size_t limit) noexcept {
+    return payload == nullptr || payload->size <= limit;
+}
+
 bool absent(const char* text) noexcept { return text == nullptr || *text == '\0'; }
 
 // Null or "" for none, or else a valid name.
@@ -304,7 +311,8 @@ bool covers(std::string_view observed, std::string_view path) noexcept {
 
 class instance::state {
   public:
-    state() : worker_{[this] { work(); }} {}
+    explicit state(std::size_t max_payload_size)
+        : max_payload_size_{max_payload_size}, worker_{[this] { work(); }} {}
 
     connection connect(const phalanx_module_info& info);
     void stop();
@@ -340,6 +348,10 @@ class instance::state {
     void run_stage(const std::string& path, phalanx_stage stage,
                    const phalanx_command_surface& command);
     void work();
+
+    // Set when the instance is created and never changed, so submissions on any
+    // thread read it without the lock.
+    const std::size_t max_payload_size_;
 
     std::mutex mutex_;
     std::condition_variable ready_;
@@ -460,8 +472,12 @@ phalanx_submit_result instance::state::submit(void* module, const phalanx_comman
     if (module == nullptr || !well_formed(command, payload)) {
         return PHALANX_SUBMIT_REFUSED;
     }
+    auto& owner = *static_cast<module_record*>(module)->owner;
+    if (!within(payload, owner.max_payload_size_)) {
+        return PHALANX_SUBMIT_REFUSED;
+    }
     try {
-        return static_cast<module_record*>(module)->owner->enqueue(command->path, payload);
+        return owner.enqueue(command->path, payload);
     } catch (const std::bad_alloc&) {
         return PHALANX_SUBMIT_REFUSED;
         // GCOVR_EXCL_START: needs a payload larger than a std::string can hold, which no buffer is
@@ -550,7 +566,10 @@ void instance::state::work() {
     }
 }
 
-instance::instance() : state_{std::make_unique<state>()} {}
+instance::instance() : instance{instance_options{}} {}
+
+instance::instance(const instance_options& options)
+    : state_{std::make_unique<state>(options.max_payload_size)} {}
 
 instance::~instance() { stop(); }
 

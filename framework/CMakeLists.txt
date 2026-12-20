@@ -28,6 +28,7 @@ if(PHALANX_BUILD_TESTS)
         LINK phalanx::framework)
     phalanx_add_test_suite(framework KIND behaviour
         SOURCES tests/behaviour/module_connection_test.cpp tests/behaviour/command_routing_test.cpp
+            tests/behaviour/payload_limit_test.cpp
             tests/helpers/c_module.c
         LINK phalanx::framework)
     # The allocation suites replace the global operator new, so they get
