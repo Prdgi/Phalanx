@@ -34,7 +34,9 @@ struct instance_options {
  * module set.
  *
  * Its worker starts when the instance is created. Destroying the instance
- * stops it.
+ * stops it. The instance refuses a command whose payload is larger than
+ * instance_options::max_payload_size, which is fixed when the instance is
+ * created.
  */
 class instance {
   public:
