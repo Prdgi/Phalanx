@@ -1162,3 +1162,51 @@ TEST_CASE("an observer in each stage is accepted and runs", "[instance]") {
 
     REQUIRE(observed.runs == 1);
 }
+
+TEST_CASE("an instance accepts a payload up to its limit and refuses one byte more", "[instance]") {
+    phalanx::instance instance{phalanx::instance_options{4}};
+    const auto surface = connect(instance);
+    const std::array<std::byte, 5> bytes{};
+
+    REQUIRE(surface.submit("/a", std::span{bytes}.first(4)) == phalanx::submit_result::accepted);
+    REQUIRE(surface.submit("/a", bytes) == phalanx::submit_result::refused);
+}
+
+TEST_CASE("a limit of zero accepts an empty payload and refuses any byte", "[instance]") {
+    phalanx::instance instance{phalanx::instance_options{0}};
+    const auto surface = connect(instance);
+    const std::array<std::byte, 1> byte{};
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    REQUIRE(surface.submit("/a", byte) == phalanx::submit_result::refused);
+}
+
+TEST_CASE("a command with no payload is never over the limit", "[instance]") {
+    phalanx::instance instance{phalanx::instance_options{0}};
+    const auto& c_surface = connect_c(instance);
+    const phalanx_command_decl command{"/a"};
+
+    REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
+}
+
+TEST_CASE("a payload declaring a huge size is refused without reading its bytes", "[instance]") {
+    phalanx::instance instance;
+    const auto& c_surface = connect_c(instance);
+    const phalanx_command_decl command{"/a"};
+    const std::byte one_byte{};
+    const phalanx_payload huge{&one_byte, std::numeric_limits<std::size_t>::max(), ""};
+
+    REQUIRE(c_surface.submit(c_surface.module, &command, &huge) == PHALANX_SUBMIT_REFUSED);
+}
+
+TEST_CASE("an instance created without options refuses a payload over the default limit",
+          "[instance]") {
+    phalanx::instance instance;
+    const auto& c_surface = connect_c(instance);
+    const phalanx_command_decl command{"/a"};
+    const std::byte one_byte{};
+    const phalanx_payload over{&one_byte, phalanx::default_max_payload_size + 1, ""};
+
+    REQUIRE(c_surface.submit(c_surface.module, &command, &over) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(phalanx::instance_options{}.max_payload_size == phalanx::default_max_payload_size);
+}
