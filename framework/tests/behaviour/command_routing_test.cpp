@@ -10,6 +10,7 @@
 #include <cstddef>
 #include <deque>
 #include <limits>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -308,6 +309,49 @@ SCENARIO("an observer reads the payload and its format tag unchanged") {
             THEN("the observer sees the format tag") {
                 REQUIRE(module.format == "application/octet-stream");
             }
+        }
+    }
+}
+
+SCENARIO("a payload over the size limit is refused") {
+    GIVEN("an instance created with a payload limit of 8 bytes, with a module whose Handle "
+          "observer reads the command on /a") {
+        phalanx::instance instance{phalanx::instance_options{.payload_limit = 8}};
+        reading_module module;
+        const auto surface = connect(instance);
+        module.start(surface, "/a");
+        const std::string nine_bytes{"123456789"};
+        const auto bytes = std::as_bytes(std::span{nine_bytes});
+
+        WHEN("a command for /a is submitted with 9 bytes and no format tag") {
+            const auto result = surface.submit("/a", bytes);
+            instance.stop();
+
+            THEN("it is refused") { REQUIRE(result == phalanx::submit_result::refused); }
+            THEN("the observer never runs") { REQUIRE(module.payload.empty()); }
+        }
+        WHEN("a command for /a is submitted with 8 bytes and no format tag") {
+            const auto result = surface.submit("/a", bytes.first(8));
+            instance.stop();
+
+            THEN("it is accepted") { REQUIRE(result == phalanx::submit_result::accepted); }
+            THEN("the observer reads those 8 bytes") {
+                REQUIRE(module.payload == std::vector<std::byte>(bytes.begin(), bytes.begin() + 8));
+            }
+        }
+        WHEN("5 bytes are submitted with a 3-byte format tag, 8 bytes in all") {
+            const auto result = surface.submit("/a", bytes.first(5), "abc");
+            instance.stop();
+
+            THEN("it is accepted") { REQUIRE(result == phalanx::submit_result::accepted); }
+            THEN("the observer reads the format tag") { REQUIRE(module.format == "abc"); }
+        }
+        WHEN("5 bytes are submitted with a 4-byte format tag, 9 bytes in all") {
+            const auto result = surface.submit("/a", bytes.first(5), "abcd");
+            instance.stop();
+
+            THEN("it is refused") { REQUIRE(result == phalanx::submit_result::refused); }
+            THEN("the observer never runs") { REQUIRE(module.format.empty()); }
         }
     }
 }

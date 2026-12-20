@@ -132,6 +132,29 @@ bool well_formed(const phalanx_command_decl* command, const phalanx_payload* pay
            (payload == nullptr || payload->data != nullptr || payload->size == 0);
 }
 
+// Whether a payload's data and format tag together hold at most `limit` bytes,
+// the tag counted without its terminating '\0'. A null payload is empty. The
+// size is compared before anything is read, and the tag is read only up to the
+// first byte past the limit, so an oversized payload is never read in full.
+bool within_limit(const phalanx_payload* payload, std::size_t limit) noexcept {
+    if (payload == nullptr) {
+        return true;
+    }
+    if (payload->size > limit) {
+        return false;
+    }
+    if (payload->format == nullptr) {
+        return true;
+    }
+    const std::size_t room = limit - payload->size;
+    for (std::size_t at = 0; payload->format[at] != '\0'; ++at) {
+        if (at == room) {
+            return false;
+        }
+    }
+    return true;
+}
+
 bool absent(const char* text) noexcept { return text == nullptr || *text == '\0'; }
 
 // Null or "" for none, or else a valid name.
@@ -304,7 +327,8 @@ bool covers(std::string_view observed, std::string_view path) noexcept {
 
 class instance::state {
   public:
-    state() : worker_{[this] { work(); }} {}
+    explicit state(std::size_t payload_limit)
+        : payload_limit_{payload_limit}, worker_{[this] { work(); }} {}
 
     connection connect(const phalanx_module_info& info);
     void stop();
@@ -351,6 +375,9 @@ class instance::state {
     std::map<std::string, name_id, std::less<>> names_;
     name_id next_name_ = 0;
     bool stopping_ = false;
+    // Set before the worker starts and never changed, so submit reads it
+    // from any thread without the lock.
+    const std::size_t payload_limit_;
     std::thread worker_; // Last, so it starts only once everything it uses exists.
 };
 
@@ -454,14 +481,19 @@ name_id instance::state::intern(const module_record& module, const char* name) {
 }
 
 // Noexcept because it is called from C: a submission the framework cannot
-// allocate is refused instead of unwinding into the module.
+// allocate is refused instead of unwinding into the module. A payload over the
+// limit is refused before the lock is taken or anything is copied.
 phalanx_submit_result instance::state::submit(void* module, const phalanx_command_decl* command,
                                               const phalanx_payload* payload) noexcept {
     if (module == nullptr || !well_formed(command, payload)) {
         return PHALANX_SUBMIT_REFUSED;
     }
+    auto& owner = *static_cast<module_record*>(module)->owner;
+    if (!within_limit(payload, owner.payload_limit_)) {
+        return PHALANX_SUBMIT_REFUSED;
+    }
     try {
-        return static_cast<module_record*>(module)->owner->enqueue(command->path, payload);
+        return owner.enqueue(command->path, payload);
     } catch (const std::bad_alloc&) {
         return PHALANX_SUBMIT_REFUSED;
         // GCOVR_EXCL_START: needs a payload larger than a std::string can hold, which no buffer is
@@ -550,7 +582,8 @@ void instance::state::work() {
     }
 }
 
-instance::instance() : state_{std::make_unique<state>()} {}
+instance::instance(const instance_options& options)
+    : state_{std::make_unique<state>(options.payload_limit)} {}
 
 instance::~instance() { stop(); }
 

@@ -7,9 +7,26 @@
 #include <phalanx/boundary.h>
 #include <phalanx/framework.hpp>
 
+#include <cstddef>
 #include <memory>
 
 namespace phalanx {
+
+/// The payload limit an instance has unless its host sets another: 20 MiB,
+/// that is 20,971,520 bytes.
+inline constexpr std::size_t default_payload_limit = std::size_t{20} * 1024 * 1024;
+
+/// What a host sets when it creates an instance, fixed for the instance's life.
+struct instance_options {
+    /**
+     * @brief The most bytes a submitted payload may hold, counting its data and
+     * its format tag, without the tag's terminating '\0'.
+     *
+     * A command whose payload is larger is refused when it is submitted. A
+     * payload of exactly this size is accepted.
+     */
+    std::size_t payload_limit = default_payload_limit;
+};
 
 /// The outcome of connecting a module to an instance.
 struct connection {
@@ -28,7 +45,9 @@ struct connection {
  */
 class instance {
   public:
-    instance();
+    /// @param options The settings the instance keeps for its life; the
+    /// defaults when omitted.
+    explicit instance(const instance_options& options = {});
     ~instance();
     instance(const instance&) = delete;
     instance& operator=(const instance&) = delete;
