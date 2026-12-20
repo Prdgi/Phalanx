@@ -1027,6 +1027,41 @@ TEST_CASE("an oversized payload is refused before its bytes are read", "[instanc
     REQUIRE(observed.runs == 0);
 }
 
+TEST_CASE("a limit of SIZE_MAX accepts a payload with a format tag", "[instance]") {
+    phalanx::instance instance{
+        phalanx::instance_options{.payload_limit = std::numeric_limits<std::size_t>::max()}};
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+
+    REQUIRE(submit_c(c_surface, nullptr, 0, "text/plain") == PHALANX_SUBMIT_ACCEPTED);
+    REQUIRE(submit_c(c_surface, "ab", 2, "text/plain") == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 2);
+}
+
+// A format tag with no terminator breaks the C string contract, but the
+// framework reads it no further than one byte past the limit. The tag lives on
+// the heap, exactly that long, so the sanitizer builds catch any read past it.
+TEST_CASE("a format tag over the limit is read no further than one byte past it", "[instance]") {
+    constexpr std::size_t limit = 8;
+    phalanx::instance instance{phalanx::instance_options{.payload_limit = limit}};
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+    const auto tag_alone = std::make_unique<char[]>(limit + 1);
+    std::fill_n(tag_alone.get(), limit + 1, 'x');
+    const auto tag_after_data = std::make_unique<char[]>(limit - 3 + 1);
+    std::fill_n(tag_after_data.get(), limit - 3 + 1, 'x');
+
+    REQUIRE(submit_c(c_surface, nullptr, 0, tag_alone.get()) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit_c(c_surface, "abc", 3, tag_after_data.get()) == PHALANX_SUBMIT_REFUSED);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
 TEST_CASE("a payload with null data and a size over the limit is refused", "[instance]") {
     phalanx::instance instance{phalanx::instance_options{.payload_limit = 4}};
     counter observed;
