@@ -15,6 +15,7 @@
 #include <limits>
 #include <memory>
 #include <semaphore>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -948,6 +949,169 @@ TEST_CASE("a stopped instance refuses a command with a payload", "[instance]") {
     REQUIRE(surface.submit("/a", bytes_of("late"), "text/plain") ==
             phalanx::submit_result::refused);
     REQUIRE(observed.reads.empty());
+}
+
+namespace {
+
+// Submits through the C surface, so a test can pass what the C++ wrapper
+// never does, such as a size its buffer does not hold.
+phalanx_submit_result submit_c(const phalanx_module_surface& surface, const void* data,
+                               std::size_t size, const char* format) {
+    const phalanx_command_decl command{"/a"};
+    const phalanx_payload payload{data, size, format};
+    return surface.submit(surface.module, &command, &payload);
+}
+
+} // namespace
+
+TEST_CASE("a payload at the limit is accepted and one byte over is refused", "[instance]") {
+    phalanx::instance instance{phalanx::instance_options{.payload_limit = 4}};
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+
+    REQUIRE(submit_c(c_surface, "abcde", 5, nullptr) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit_c(c_surface, "abcd", 4, nullptr) == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].payload == bytes_of("abcd"));
+}
+
+TEST_CASE("the format tag counts toward the limit", "[instance]") {
+    phalanx::instance instance{phalanx::instance_options{.payload_limit = 4}};
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+
+    REQUIRE(submit_c(c_surface, "ab", 2, "cde") == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit_c(c_surface, nullptr, 0, "abcde") == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit_c(c_surface, "ab", 2, "cd") == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].format == "cd");
+}
+
+TEST_CASE("a limit of 0 accepts only an empty payload with no format", "[instance]") {
+    phalanx::instance instance{phalanx::instance_options{.payload_limit = 0}};
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    const phalanx_command_decl command{"/a"};
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+
+    REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
+    REQUIRE(submit_c(c_surface, nullptr, 0, nullptr) == PHALANX_SUBMIT_ACCEPTED);
+    REQUIRE(submit_c(c_surface, nullptr, 0, "") == PHALANX_SUBMIT_ACCEPTED);
+    REQUIRE(submit_c(c_surface, "a", 1, nullptr) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit_c(c_surface, nullptr, 0, "a") == PHALANX_SUBMIT_REFUSED);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 3);
+}
+
+// A size far beyond its buffer is the caller's mistake, but the limit is
+// checked before any byte is read, so the sanitizer builds see no overread.
+TEST_CASE("an oversized payload is refused before its bytes are read", "[instance]") {
+    phalanx::instance instance{phalanx::instance_options{.payload_limit = 16}};
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+    const char one_byte = 'x';
+
+    REQUIRE(submit_c(c_surface, &one_byte, std::numeric_limits<std::size_t>::max(), nullptr) ==
+            PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit_c(c_surface, &one_byte, 17, "text/plain") == PHALANX_SUBMIT_REFUSED);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
+TEST_CASE("a limit of SIZE_MAX accepts a payload with a format tag", "[instance]") {
+    phalanx::instance instance{
+        phalanx::instance_options{.payload_limit = std::numeric_limits<std::size_t>::max()}};
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+
+    REQUIRE(submit_c(c_surface, nullptr, 0, "text/plain") == PHALANX_SUBMIT_ACCEPTED);
+    REQUIRE(submit_c(c_surface, "ab", 2, "text/plain") == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 2);
+}
+
+// A format tag with no terminator breaks the C string contract, but the
+// framework reads it no further than one byte past the limit. The tag lives on
+// the heap, exactly that long, so the sanitizer builds catch any read past it.
+TEST_CASE("a format tag over the limit is read no further than one byte past it", "[instance]") {
+    constexpr std::size_t limit = 8;
+    phalanx::instance instance{phalanx::instance_options{.payload_limit = limit}};
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+    const auto tag_alone = std::make_unique<char[]>(limit + 1);
+    std::fill_n(tag_alone.get(), limit + 1, 'x');
+    const auto tag_after_data = std::make_unique<char[]>(limit - 3 + 1);
+    std::fill_n(tag_after_data.get(), limit - 3 + 1, 'x');
+
+    REQUIRE(submit_c(c_surface, nullptr, 0, tag_alone.get()) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit_c(c_surface, "abc", 3, tag_after_data.get()) == PHALANX_SUBMIT_REFUSED);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
+TEST_CASE("a payload with null data and a size over the limit is refused", "[instance]") {
+    phalanx::instance instance{phalanx::instance_options{.payload_limit = 4}};
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+
+    REQUIRE(submit_c(c_surface, nullptr, 5, nullptr) == PHALANX_SUBMIT_REFUSED);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
+TEST_CASE("each instance has the limit it was created with", "[instance]") {
+    phalanx::instance smaller{phalanx::instance_options{.payload_limit = 2}};
+    phalanx::instance larger{phalanx::instance_options{.payload_limit = 3}};
+    const auto three_bytes = bytes_of("abc");
+
+    REQUIRE(connect(smaller).submit("/a", three_bytes) == phalanx::submit_result::refused);
+    REQUIRE(connect(larger).submit("/a", three_bytes) == phalanx::submit_result::accepted);
+}
+
+TEST_CASE("after a refused payload the module's next command is accepted", "[instance]") {
+    phalanx::instance instance{phalanx::instance_options{.payload_limit = 2}};
+    reader observed;
+    const auto surface = connect(instance);
+    require_registered(surface, observed.on("/a"));
+
+    REQUIRE(surface.submit("/a", bytes_of("abc")) == phalanx::submit_result::refused);
+    REQUIRE(surface.submit("/a", bytes_of("ab")) == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].payload == bytes_of("ab"));
+}
+
+TEST_CASE("an instance created without options has a 20 MiB limit", "[instance]") {
+    STATIC_REQUIRE(phalanx::default_payload_limit == 20'971'520);
+    phalanx::instance instance;
+    counter observed;
+    const auto surface = connect(instance);
+    require_registered(surface, observed.on("/a"));
+    const std::vector<std::byte> over(phalanx::default_payload_limit + 1);
+    const std::span<const std::byte> bytes{over};
+
+    REQUIRE(surface.submit("/a", bytes) == phalanx::submit_result::refused);
+    REQUIRE(surface.submit("/a", bytes.first(phalanx::default_payload_limit)) ==
+            phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.runs == 1);
 }
 
 namespace {

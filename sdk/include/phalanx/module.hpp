@@ -84,7 +84,10 @@ class module_surface {
      * @param path The command's path, such as "/a". Refused if not valid; see
      * phalanx_command_decl::path. Also refused, never thrown, when the
      * framework runs out of memory.
-     * @param payload The command's payload; empty by default.
+     * @param payload The command's payload; empty by default. Refused if its
+     * bytes and the format's length together are over the instance's size
+     * limit; see phalanx_module_surface::submit. The size is checked before
+     * any byte is read, and the format is read at most one byte past the limit.
      * @param format The payload's format, such as "application/json", or null
      * or "" for none.
      * @return Whether the command was accepted.

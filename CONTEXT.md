@@ -13,7 +13,7 @@ The address of a command, such as `/chat/say`, which decides which observers it 
 _Avoid_: Route, topic, name
 
 **Payload**:
-The data a command carries, with the format tag its submitter set, which the framework conveys without interpreting either.
+The data a command carries, with the format tag its submitter set, which the framework conveys without interpreting either. An instance refuses a payload whose data and format tag together are over the size limit its host set.
 _Avoid_: Body, arguments, message
 
 **Observer**:
