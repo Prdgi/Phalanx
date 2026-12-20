@@ -344,7 +344,10 @@ SCENARIO("a payload over the size limit is refused") {
             instance.stop();
 
             THEN("it is accepted") { REQUIRE(result == phalanx::submit_result::accepted); }
-            THEN("the observer reads the format tag") { REQUIRE(module.format == "abc"); }
+            THEN("the observer reads the 5 bytes and the format tag") {
+                REQUIRE(module.payload == std::vector<std::byte>(bytes.begin(), bytes.begin() + 5));
+                REQUIRE(module.format == "abc");
+            }
         }
         WHEN("5 bytes are submitted with a 4-byte format tag, 9 bytes in all") {
             const auto result = surface.submit("/a", bytes.first(5), "abcd");

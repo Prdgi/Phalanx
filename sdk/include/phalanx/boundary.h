@@ -304,7 +304,7 @@ typedef struct phalanx_module_surface {
      * is over the instance's size limit: its size plus the length of its
      * format, without the terminating '\0', may not exceed the limit the host
      * set when it created the instance. The size is checked before any byte is
-     * read, and the format is read no further than the limit.
+     * read, and the format is read at most one byte past the limit.
      * @return Whether the command was accepted.
      */
     phalanx_submit_result (*submit)(void* module, const phalanx_command_decl* command,

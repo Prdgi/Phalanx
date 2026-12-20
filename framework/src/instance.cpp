@@ -376,7 +376,9 @@ class instance::state {
     name_id next_name_ = 0;
     bool stopping_ = false;
     // Set before the worker starts and never changed, so submit reads it
-    // from any thread without the lock.
+    // from any thread without the lock. Const keeps it that way; the check
+    // guards copy and move assignment, which a type holding a mutex never has.
+    // NOLINTNEXTLINE(cppcoreguidelines-avoid-const-or-ref-data-members)
     const std::size_t payload_limit_;
     std::thread worker_; // Last, so it starts only once everything it uses exists.
 };
