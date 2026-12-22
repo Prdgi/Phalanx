@@ -8,8 +8,27 @@
 #include <iostream>
 #include <sstream>
 #include <string>
+#include <string_view>
 
 namespace {
+
+std::string_view reason_name(phalanx::connect_result result) noexcept {
+    switch (result) {
+    case phalanx::connect_result::accepted:
+        return "accepted";
+    case phalanx::connect_result::unsupported_boundary:
+        return "unsupported_boundary";
+    case phalanx::connect_result::missing_name_or_version:
+        return "missing_name_or_version";
+    case phalanx::connect_result::missing_provider:
+        return "missing_provider";
+    case phalanx::connect_result::invalid_name:
+        return "invalid_name";
+    case phalanx::connect_result::name_taken:
+        return "name_taken";
+    }
+    return "unknown reason";
+}
 
 bool read_file(const char* path, std::string& text) {
     std::ifstream file{path, std::ios::binary};
@@ -38,8 +57,9 @@ int main(int argc, char** argv) {
 
     std::cout << "phalanx " << phalanx::framework_version() << '\n';
     for (const phalanx_module_info* module : phalanx::host::compiled_modules()) {
-        if (phalanx::check_module(*module) != phalanx::connect_result::accepted) {
-            std::cerr << "phalanx: module '" << module->name << "' refused\n";
+        const phalanx::connect_result result = phalanx::check_module(*module);
+        if (result != phalanx::connect_result::accepted) {
+            std::cerr << "phalanx: module refused: " << reason_name(result) << '\n';
             return 1;
         }
         std::cout << "  module " << module->name << ' ' << module->version << '\n';
