@@ -87,9 +87,10 @@ class module_surface {
      * @param payload The command's payload; empty by default. Refused if its
      * bytes and the format's length together are over the instance's size
      * limit; see phalanx_module_surface::submit. The size is checked before
-     * any byte is read, and the format is read at most one byte past the limit.
+     * any byte is read.
      * @param format The payload's format, such as "application/json", or null
-     * or "" for none.
+     * or "" for none. Refused if longer than #PHALANX_FORMAT_LIMIT bytes, and
+     * read at most one byte past whichever limit it reaches first.
      * @return Whether the command was accepted.
      */
     [[nodiscard]] submit_result submit(const char* path, std::span<const std::byte> payload = {},

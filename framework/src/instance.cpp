@@ -133,10 +133,11 @@ bool well_formed(const phalanx_command_decl* command, const phalanx_payload* pay
 }
 
 // Whether a payload's data and format tag together hold at most `limit` bytes,
-// the tag counted without its terminating '\0'. A null payload is empty. The
-// size is compared before anything is read, and the tag is read only up to the
-// first byte past the limit, so an oversized payload is never read in full.
-bool within_limit(const phalanx_payload* payload, std::size_t limit) noexcept {
+// and the tag alone at most PHALANX_FORMAT_LIMIT, the tag counted without its
+// terminating '\0'. A null payload is empty. The size is compared before
+// anything is read, and the tag is read only up to the first byte past the
+// smaller of the two bounds, so an oversized payload is never read in full.
+bool within_limits(const phalanx_payload* payload, std::size_t limit) noexcept {
     if (payload == nullptr) {
         return true;
     }
@@ -146,7 +147,7 @@ bool within_limit(const phalanx_payload* payload, std::size_t limit) noexcept {
     if (payload->format == nullptr) {
         return true;
     }
-    const std::size_t room = limit - payload->size;
+    const std::size_t room = std::min(limit - payload->size, std::size_t{PHALANX_FORMAT_LIMIT});
     for (std::size_t at = 0; payload->format[at] != '\0'; ++at) {
         if (at == room) {
             return false;
@@ -483,7 +484,7 @@ name_id instance::state::intern(const module_record& module, const char* name) {
 }
 
 // Noexcept because it is called from C: a submission the framework cannot
-// allocate is refused instead of unwinding into the module. A payload over the
+// allocate is refused instead of unwinding into the module. A payload over a
 // limit is refused before the lock is taken or anything is copied.
 phalanx_submit_result instance::state::submit(void* module, const phalanx_command_decl* command,
                                               const phalanx_payload* payload) noexcept {
@@ -491,7 +492,7 @@ phalanx_submit_result instance::state::submit(void* module, const phalanx_comman
         return PHALANX_SUBMIT_REFUSED;
     }
     auto& owner = *static_cast<module_record*>(module)->owner;
-    if (!within_limit(payload, owner.payload_limit_)) {
+    if (!within_limits(payload, owner.payload_limit_)) {
         return PHALANX_SUBMIT_REFUSED;
     }
     try {

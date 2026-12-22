@@ -1062,6 +1062,61 @@ TEST_CASE("a format tag over the limit is read no further than one byte past it"
     REQUIRE(observed.runs == 0);
 }
 
+TEST_CASE("a format tag at its own bound is accepted and one byte over is refused", "[instance]") {
+    // The largest payload limit, so only the tag's own bound can refuse it.
+    phalanx::instance instance{
+        phalanx::instance_options{.payload_limit = std::numeric_limits<std::size_t>::max()}};
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+    const std::string at_bound(255, 'x');
+    const std::string over(256, 'x');
+
+    REQUIRE(submit_c(c_surface, nullptr, 0, over.c_str()) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit_c(c_surface, "ab", 2, over.c_str()) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit_c(c_surface, nullptr, 0, at_bound.c_str()) == PHALANX_SUBMIT_ACCEPTED);
+    REQUIRE(submit_c(c_surface, "ab", 2, at_bound.c_str()) == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 2);
+    REQUIRE(observed.reads[0].format == at_bound);
+    REQUIRE(observed.reads[1].format == at_bound);
+    REQUIRE(observed.reads[1].payload == bytes_of("ab"));
+}
+
+TEST_CASE("a format tag within its own bound still counts toward the payload limit", "[instance]") {
+    phalanx::instance instance{phalanx::instance_options{.payload_limit = 256}};
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+    const std::string tag(255, 'x');
+
+    REQUIRE(submit_c(c_surface, "ab", 2, tag.c_str()) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit_c(c_surface, "a", 1, tag.c_str()) == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+}
+
+// As above, a tag with no terminator that lives on the heap, exactly one byte
+// longer than its own bound, so the sanitizer builds catch any read past it.
+TEST_CASE("a format tag over its own bound is read no further than one byte past it",
+          "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+    const auto tag = std::make_unique<char[]>(256);
+    std::fill_n(tag.get(), 256, 'x');
+
+    REQUIRE(submit_c(c_surface, nullptr, 0, tag.get()) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit_c(c_surface, "abc", 3, tag.get()) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit_c(c_surface, "abc", 3, "text/plain") == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.runs == 1);
+}
+
 TEST_CASE("a payload with null data and a size over the limit is refused", "[instance]") {
     phalanx::instance instance{phalanx::instance_options{.payload_limit = 4}};
     counter observed;

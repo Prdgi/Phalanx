@@ -60,7 +60,9 @@ A C module fills a `phalanx_command_decl` and a `phalanx_payload` and passes bot
 
 `submit` refuses a command whose path is malformed. A path starts with `/` and names each level below it with letters, digits, `-`, `.`, `_` or `~`, so `/chat/say` is accepted but `chat`, `/chat/` and `/chat say` are refused; `phalanx_command_decl::path` in `boundary.h` has the full rule.
 
-`submit` also refuses a payload over its instance's size limit. The limit counts the payload's bytes and its format tag together, and a payload exactly at the limit is accepted. The framework checks the size before it reads any byte, and reads the format tag at most one byte past the limit. The host sets it when it creates the instance, in `phalanx::instance_options::payload_limit`; it is `phalanx::default_payload_limit`, 20 MiB, unless the host sets another. Pass larger data by reference instead.
+`submit` also refuses a payload over its instance's size limit. The limit counts the payload's bytes and its format tag together, and a payload exactly at the limit is accepted. The framework checks the size before it reads any byte, and reads the format tag at most one byte past whichever limit the tag reaches first. The host sets it when it creates the instance, in `phalanx::instance_options::payload_limit`; it is `phalanx::default_payload_limit`, 20 MiB, unless the host sets another. Pass larger data by reference instead.
+
+The format tag also has a bound of its own: `submit` refuses a tag longer than `PHALANX_FORMAT_LIMIT`, 255 bytes, without its terminating `'\0'`. The bound is the same for every instance and applies as well as the payload limit, toward which the tag still counts. It fits any media type without parameters, such as `application/json`.
 
 ## Declaring an observer
 

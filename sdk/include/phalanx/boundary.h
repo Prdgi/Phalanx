@@ -81,6 +81,17 @@ typedef enum phalanx_stage {
 } phalanx_stage;
 
 /**
+ * @brief The most bytes a payload's format tag may hold, without its
+ * terminating '\0'.
+ *
+ * A tag names a format, so it is short: 255 bytes fit the longest media type
+ * without parameters, 127 for its type, 127 for its subtype and the '/'
+ * between them (RFC 6838, section 4.2). The same for every instance. Changing
+ * it raises #PHALANX_BOUNDARY_VERSION.
+ */
+#define PHALANX_FORMAT_LIMIT 255
+
+/**
  * @brief A payload: the data a command carries, with the format tag its
  * submitter set. The framework conveys both without interpreting either.
  *
@@ -97,7 +108,8 @@ typedef struct phalanx_payload {
     size_t size;
     /**
      * @brief The payload's format, such as "application/json". When
-     * submitting, null or "" for none. As the framework hands it to an
+     * submitting, null or "" for none, and at most #PHALANX_FORMAT_LIMIT bytes
+     * without the terminating '\0'. As the framework hands it to an
      * observer, never null, and "" when the submitter set none.
      */
     const char* format;
@@ -239,7 +251,8 @@ typedef enum phalanx_submit_result {
     PHALANX_SUBMIT_ACCEPTED, /**< @brief Queued for processing. */
     PHALANX_SUBMIT_REFUSED,  /**< @brief Not queued, for example because the instance stopped,
                                 the module handle is null, the payload is over the instance's
-                                size limit or memory ran out. */
+                                size limit, its format is over #PHALANX_FORMAT_LIMIT or memory
+                                ran out. */
 } phalanx_submit_result;
 
 /**
@@ -300,11 +313,13 @@ typedef struct phalanx_module_surface {
      * @param command The command. Refused if null, or if its path is not
      * valid; see phalanx_command_decl::path.
      * @param payload The command's payload, or null for an empty payload with
-     * no format. Refused if its data is null and its size is not 0, or if it
-     * is over the instance's size limit: its size plus the length of its
-     * format, without the terminating '\0', may not exceed the limit the host
-     * set when it created the instance. The size is checked before any byte is
-     * read, and the format is read at most one byte past the limit.
+     * no format. Refused if its data is null and its size is not 0, if its
+     * format is longer than #PHALANX_FORMAT_LIMIT bytes, or if it is over the
+     * instance's size limit: its size plus the length of its format may not
+     * exceed the limit the host set when it created the instance. So the
+     * format counts toward both limits, each time without its terminating
+     * '\0'. The size is checked before any byte is read, and the format is
+     * read at most one byte past whichever limit it reaches first.
      * @return Whether the command was accepted.
      */
     phalanx_submit_result (*submit)(void* module, const phalanx_command_decl* command,
