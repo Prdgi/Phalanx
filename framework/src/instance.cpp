@@ -359,7 +359,7 @@ class instance::state {
     phalanx_submit_result enqueue(const char* path, const phalanx_payload* payload);
     const queued_command* next();
     void finish();
-    std::vector<observer_call> matching(const std::string& path, phalanx_stage stage);
+    void matching(const std::string& path, phalanx_stage stage, std::vector<observer_call>& calls);
     void run_stage(const std::string& path, phalanx_stage stage,
                    const phalanx_command_surface& command);
     void work();
@@ -541,8 +541,12 @@ void instance::state::finish() {
 // prefixes of it, so the length of an observer's path is its depth, and sorting
 // by it runs ancestors first. Observers of equal depth share a path, and their
 // declarations order them.
-std::vector<observer_call> instance::state::matching(const std::string& path, phalanx_stage stage) {
-    std::vector<covering> found;
+void instance::state::matching(const std::string& path, phalanx_stage stage,
+                               std::vector<observer_call>& calls) {
+    // Sized, here and in run_stage, because MSVC's debug library allocates even
+    // in a vector's noexcept default constructor, where a failure could only end
+    // the process.
+    std::vector<covering> found(0);
     {
         const std::scoped_lock lock{mutex_};
         for (const auto& candidate : observers_) {
@@ -552,7 +556,6 @@ std::vector<observer_call> instance::state::matching(const std::string& path, ph
         }
     }
     std::ranges::stable_sort(found, {}, &covering::depth);
-    std::vector<observer_call> calls;
     calls.reserve(found.size());
     for (auto group = found.begin(); group != found.end();) {
         const auto depth = group->depth;
@@ -561,12 +564,23 @@ std::vector<observer_call> instance::state::matching(const std::string& path, ph
         append_in_declared_order({group, end}, calls);
         group = end;
     }
-    return calls;
 }
 
+// Running out of memory while resolving a stage's observers is not passed on:
+// none of them has run yet, so the stage is resolved again until it succeeds.
+// Skipping it instead would run later stages without its checks. Only the
+// resolving is retried, never an observer.
 void instance::state::run_stage(const std::string& path, phalanx_stage stage,
                                 const phalanx_command_surface& command) {
-    for (const auto& found : matching(path, stage)) {
+    std::optional<std::vector<observer_call>> calls;
+    for (;;) {
+        try {
+            matching(path, stage, calls.emplace(0));
+            break;
+        } catch (const std::bad_alloc&) {
+        }
+    }
+    for (const auto& found : *calls) {
         found.run(&command, found.user_data);
     }
 }

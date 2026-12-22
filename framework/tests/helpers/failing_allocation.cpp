@@ -12,6 +12,7 @@ namespace {
 struct budget {
     bool limited = false;
     std::size_t remaining = 0;
+    std::size_t failures = 0;
     bool failed = false;
 };
 
@@ -28,8 +29,8 @@ const unsigned int quiet_abort = _set_abort_behavior(0, _WRITE_ABORT_MSG | _CALL
 
 namespace phalanx_tests {
 
-failing_allocations::failing_allocations(std::size_t succeeding) noexcept {
-    this_thread = {.limited = true, .remaining = succeeding, .failed = false};
+failing_allocations::failing_allocations(std::size_t succeeding, std::size_t failures) noexcept {
+    this_thread = {.limited = true, .remaining = succeeding, .failures = failures, .failed = false};
 }
 
 failing_allocations::~failing_allocations() { this_thread = {}; }
@@ -46,11 +47,13 @@ bool failing_allocations::failed() const noexcept { return this_thread.failed; }
 // keep their defaults, which pair with each other.
 void* operator new(std::size_t size) {
     if (this_thread.limited) {
-        if (this_thread.remaining == 0) {
+        if (this_thread.remaining > 0) {
+            --this_thread.remaining;
+        } else if (this_thread.failures > 0) {
+            --this_thread.failures;
             this_thread.failed = true;
             throw std::bad_alloc{};
         }
-        --this_thread.remaining;
     }
     // A zero-byte request still returns a unique pointer.
     // NOLINTNEXTLINE(cppcoreguidelines-no-malloc,cppcoreguidelines-owning-memory)

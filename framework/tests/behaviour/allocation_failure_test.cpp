@@ -6,7 +6,9 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
+#include <optional>
 #include <string>
+#include <vector>
 
 namespace {
 
@@ -36,7 +38,64 @@ const phalanx_module_surface& connect_c(phalanx::instance& instance) {
     return *connection.surface;
 }
 
+// A module that runs its worker out of memory: its observer on /arm fails the
+// allocations that prepare the command after it, and its observers on /work
+// record the order commands reach them.
+struct starving_module {
+    std::size_t failures = 0;
+    std::optional<phalanx_tests::failing_allocations> starved;
+    std::vector<std::string> ran;
+
+    static void arm(const phalanx_command_surface* /*command*/, void* self) {
+        auto& module = *static_cast<starving_module*>(self);
+        module.starved.emplace(0, module.failures);
+    }
+
+    static void record(const phalanx_command_surface* command, void* self) {
+        auto& module = *static_cast<starving_module*>(self);
+        module.starved.reset();
+        module.ran.emplace_back(static_cast<const char*>(command->payload->data),
+                                command->payload->size);
+    }
+
+    void register_with(const phalanx_module_surface& surface) {
+        const phalanx_observer_decl arming{
+            "/arm", PHALANX_STAGE_CONCLUDE, &arm, this, nullptr, nullptr, nullptr};
+        const phalanx_observer_decl recording{
+            "/work", PHALANX_STAGE_HANDLE, &record, this, nullptr, nullptr, nullptr};
+        REQUIRE(surface.register_observer(surface.module, &arming) == PHALANX_REGISTER_ACCEPTED);
+        REQUIRE(surface.register_observer(surface.module, &recording) == PHALANX_REGISTER_ACCEPTED);
+    }
+};
+
+void submit(const phalanx_module_surface& surface, const char* path, const std::string& text) {
+    const phalanx_command_decl command{path};
+    const phalanx_payload payload{text.data(), text.size(), nullptr};
+    REQUIRE(surface.submit(surface.module, &command, &payload) == PHALANX_SUBMIT_ACCEPTED);
+}
+
 } // namespace
+
+SCENARIO("a command the framework cannot prepare for lack of memory runs once it can") {
+    GIVEN("a worker whose next allocation will fail") {
+        starving_module module;
+        module.failures = 1;
+        phalanx::instance instance;
+        const auto& c_surface = connect_c(instance);
+        module.register_with(c_surface);
+
+        WHEN("two commands reach it") {
+            submit(c_surface, "/arm", "");
+            submit(c_surface, "/work", "first");
+            submit(c_surface, "/work", "second");
+            instance.stop();
+
+            THEN("both run, in the order submitted") {
+                REQUIRE(module.ran == std::vector<std::string>{"first", "second"});
+            }
+        }
+    }
+}
 
 SCENARIO("a command the framework cannot allocate is refused, and the module carries on") {
     GIVEN("an instance with a C module whose Handle observer is on /") {
