@@ -7,6 +7,7 @@
 
 #include <atomic>
 #include <new>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -208,4 +209,110 @@ TEST_CASE("a fresh instance works after an earlier one refused a failed allocati
     later.stop();
 
     REQUIRE(observed.runs == 1);
+}
+
+namespace {
+
+// Runs the instance's worker out of memory. The observer on /arm starves the
+// command after it, and the observers on /work and / record the order they run
+// in, without allocating; the last of them ends the shortage.
+struct starved_worker {
+    std::size_t succeeding = 0;
+    std::size_t failures = 1;
+    std::optional<phalanx_tests::failing_allocations> starved;
+    bool failed = false;
+    std::string ran = std::string(64, '\0');
+    std::size_t count = 0;
+
+    struct observed {
+        starved_worker* owner;
+        char label;
+    };
+
+    static void arm(const phalanx_command_surface* /*command*/, void* self) {
+        auto& worker = *static_cast<starved_worker*>(self);
+        worker.starved.emplace(worker.succeeding, worker.failures);
+    }
+
+    static void record(const phalanx_command_surface* /*command*/, void* entry) {
+        const auto& run = *static_cast<observed*>(entry);
+        run.owner->ran.at(run.owner->count++) = run.label;
+    }
+
+    static void record_and_feed(const phalanx_command_surface* command, void* entry) {
+        record(command, entry);
+        auto& worker = *static_cast<observed*>(entry)->owner;
+        if (worker.starved) {
+            worker.failed = worker.starved->failed();
+            worker.starved.reset();
+        }
+    }
+
+    [[nodiscard]] std::string order() const { return ran.substr(0, count); }
+};
+
+// Observers in every stage, at two depths, with declarations that order some and
+// conflict among others, so that preparing a command makes every kind of
+// allocation the worker can.
+struct work_observers {
+    starved_worker& worker;
+    starved_worker::observed root{&worker, 'r'};
+    starved_worker::observed gate{&worker, 'g'};
+    starved_worker::observed prepare{&worker, 'p'};
+    starved_worker::observed first{&worker, 'x'};
+    starved_worker::observed second{&worker, 'y'};
+    starved_worker::observed third{&worker, 'z'};
+    starved_worker::observed conclude{&worker, 'c'};
+
+    void register_with(const phalanx_module_surface& surface) {
+        const auto add = [&surface](const phalanx_observer_decl& declared) {
+            REQUIRE(surface.register_observer(surface.module, &declared) ==
+                    PHALANX_REGISTER_ACCEPTED);
+        };
+        const auto run = &starved_worker::record;
+        add({"/arm", PHALANX_STAGE_CONCLUDE, &starved_worker::arm, &worker, nullptr, nullptr,
+             nullptr});
+        add({"/", PHALANX_STAGE_GATE, run, &root, nullptr, nullptr, nullptr});
+        add({"/work", PHALANX_STAGE_GATE, run, &gate, nullptr, nullptr, nullptr});
+        add({"/work", PHALANX_STAGE_PREPARE, run, &prepare, nullptr, nullptr, nullptr});
+        add({"/work", PHALANX_STAGE_HANDLE, run, &first, "x", "y", nullptr});
+        add({"/work", PHALANX_STAGE_HANDLE, run, &second, "y", "x", nullptr});
+        add({"/work", PHALANX_STAGE_HANDLE, run, &third, "z", "x", nullptr});
+        add({"/work", PHALANX_STAGE_CONCLUDE, &starved_worker::record_and_feed, &conclude, nullptr,
+             nullptr, nullptr});
+    }
+};
+
+void submit_to(const phalanx_module_surface& surface, const char* path) {
+    const phalanx_command_decl command{path};
+    REQUIRE(surface.submit(surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
+}
+
+} // namespace
+
+TEST_CASE("each allocation the worker makes for a command can fail without losing it",
+          "[allocation]") {
+    std::size_t starved_attempts = 0;
+    for (std::size_t succeeding = 0;; ++succeeding) {
+        starved_worker worker;
+        worker.succeeding = succeeding;
+        work_observers observers{worker};
+        {
+            phalanx::instance instance;
+            const auto& c_surface = connect_c(instance);
+            observers.register_with(c_surface);
+            submit_to(c_surface, "/arm");
+            submit_to(c_surface, "/work");
+            submit_to(c_surface, "/work");
+        }
+        INFO("allocations that succeeded before one failed: " << succeeding);
+        // The leading r is the observer on / running for /arm.
+        REQUIRE(worker.order() == "rrgpzxycrgpzxyc");
+        if (!worker.failed) {
+            break;
+        }
+        ++starved_attempts;
+    }
+
+    REQUIRE(starved_attempts > 4);
 }
