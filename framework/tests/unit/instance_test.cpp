@@ -1108,6 +1108,86 @@ TEST_CASE("a format tag over its bound is read no further than one byte past it"
     REQUIRE(observed.runs == 0);
 }
 
+namespace {
+
+// A path of exactly PHALANX_PATH_LIMIT bytes, over several levels, so the
+// separators count toward it.
+std::string path_at_limit() {
+    std::string path;
+    while (path.size() < PHALANX_PATH_LIMIT) {
+        path += "/level-7";
+    }
+    return path;
+}
+
+// A path one byte over the limit with no terminator, on the heap and exactly
+// that long, so the sanitizer builds catch any read past it.
+std::unique_ptr<char[]> unterminated_path() {
+    auto path = std::make_unique<char[]>(PHALANX_PATH_LIMIT + 1);
+    std::fill_n(path.get(), PHALANX_PATH_LIMIT + 1, 'x');
+    path[0] = '/';
+    return path;
+}
+
+} // namespace
+
+TEST_CASE("a command path at its limit is accepted and one byte over is refused", "[instance]") {
+    STATIC_REQUIRE(PHALANX_PATH_LIMIT == 64);
+    const std::string at_limit = path_at_limit();
+    const std::string over = at_limit + 'x';
+    REQUIRE(at_limit.size() == PHALANX_PATH_LIMIT);
+    phalanx::instance instance;
+    counter observed;
+    const auto surface = connect(instance);
+    require_registered(surface, observed.on("/"));
+
+    REQUIRE(surface.submit(over.c_str()) == phalanx::submit_result::refused);
+    REQUIRE(surface.submit(at_limit.c_str()) == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.runs == 1);
+}
+
+TEST_CASE("an observer path at its limit is accepted and one byte over is refused", "[instance]") {
+    const std::string at_limit = path_at_limit();
+    const std::string over = at_limit + 'x';
+    phalanx::instance instance;
+    counter observed;
+    counter never;
+    const auto surface = connect(instance);
+
+    REQUIRE(surface.observe(never.on(over.c_str())) == phalanx::register_result::refused);
+    require_registered(surface, observed.on(at_limit.c_str()));
+    REQUIRE(surface.submit(at_limit.c_str()) == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.runs == 1);
+    REQUIRE(never.runs == 0);
+}
+
+TEST_CASE("a command path over its limit is read no further than one byte past it", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto surface = connect(instance);
+    require_registered(surface, observed.on("/"));
+    const auto path = unterminated_path();
+
+    REQUIRE(surface.submit(path.get()) == phalanx::submit_result::refused);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
+TEST_CASE("an observer path over its limit is read no further than one byte past it",
+          "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto surface = connect(instance);
+    const auto path = unterminated_path();
+
+    REQUIRE(surface.observe(observed.on(path.get())) == phalanx::register_result::refused);
+}
+
 TEST_CASE("each instance has the limit it was created with", "[instance]") {
     phalanx::instance smaller{phalanx::instance_options{.payload_limit = 2}};
     phalanx::instance larger{phalanx::instance_options{.payload_limit = 3}};

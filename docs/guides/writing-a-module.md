@@ -58,7 +58,7 @@ void on_say(const phalanx_command_surface* command, void* self) {
 
 A C module fills a `phalanx_command_decl` and a `phalanx_payload` and passes both to the module surface's `submit`; a null payload means an empty one with no format.
 
-`submit` refuses a command whose path is malformed. A path starts with `/` and names each level below it with letters, digits, `-`, `.`, `_` or `~`, so `/chat/say` is accepted but `chat`, `/chat/` and `/chat say` are refused; `phalanx_command_decl::path` in `boundary.h` has the full rule.
+`submit` refuses a command whose path is malformed. A path starts with `/` and names each level below it with letters, digits, `-`, `.`, `_` or `~`, so `/chat/say` is accepted but `chat`, `/chat/` and `/chat say` are refused. A path also holds at most `PHALANX_PATH_LIMIT`, 64 bytes, its leading `/` and every separator included, without its terminating `\0`; the framework reads it at most one byte past that, and it does not count toward the payload limit. `phalanx_command_decl::path` in `boundary.h` has the full rule.
 
 `submit` also refuses a payload over its instance's size limit. The limit counts the payload's bytes and its format tag together, and a payload exactly at the limit is accepted. The format tag also has a bound of its own: at most `PHALANX_FORMAT_LIMIT`, 255 bytes without its terminating `\0`, however large the instance's limit is. The framework checks the size before it reads any byte, and reads the format tag at most one byte past the smaller of its bound and the room the data leaves under the limit. The host sets it when it creates the instance, in `phalanx::instance_options::payload_limit`; it is `phalanx::default_payload_limit`, 20 MiB, unless the host sets another. Pass larger data by reference instead.
 

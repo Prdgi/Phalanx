@@ -382,6 +382,35 @@ SCENARIO("a format tag over its own bound is refused") {
     }
 }
 
+SCENARIO("a path over its size bound is refused, for a command and for an observer") {
+    GIVEN("a module whose Handle observer on / counts its runs") {
+        phalanx::instance instance;
+        counting_module counter;
+        const auto surface = connect(instance);
+        REQUIRE(counter.start(surface, "/") == phalanx::register_result::accepted);
+        const std::string at_bound = '/' + std::string(PHALANX_PATH_LIMIT - 1, 'x');
+        const std::string over = at_bound + 'x';
+
+        WHEN("it uses a path one byte over the bound, then one at it") {
+            counting_module other;
+            const auto observer_over = other.start(surface, over.c_str());
+            const auto observer_at_bound = other.start(surface, at_bound.c_str());
+            const auto command_over = surface.submit(over.c_str());
+            const auto command_at_bound = surface.submit(at_bound.c_str());
+            instance.stop();
+
+            THEN("only the path at the bound is accepted") {
+                REQUIRE(observer_over == phalanx::register_result::refused);
+                REQUIRE(observer_at_bound == phalanx::register_result::accepted);
+                REQUIRE(command_over == phalanx::submit_result::refused);
+                REQUIRE(command_at_bound == phalanx::submit_result::accepted);
+                REQUIRE(counter.runs == 1);
+                REQUIRE(other.runs == 1);
+            }
+        }
+    }
+}
+
 SCENARIO("a command sent to a malformed path is refused") {
     GIVEN("an instance with a module whose Handle observer is on /") {
         phalanx::instance instance;

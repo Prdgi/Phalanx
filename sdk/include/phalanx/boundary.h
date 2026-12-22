@@ -40,6 +40,12 @@ extern "C" {
 #define PHALANX_FORMAT_LIMIT 255
 
 /**
+ * @brief The most bytes a path may hold, its leading '/' and every separator
+ * included, not counting its terminating '\0'.
+ */
+#define PHALANX_PATH_LIMIT 64
+
+/**
  * @brief What a module declares about itself when it connects.
  *
  * A module is known by its provider and name together: no two modules of one
@@ -125,9 +131,11 @@ typedef struct phalanx_command_decl {
      * or one or more levels, each a '/' followed by one or more of the
      * unreserved characters A-Z, a-z, 0-9, '-', '.', '_' and '~'. So "/",
      * "/a" and "/chat/say" are valid, but "", "chat", "/chat/", "//" and
-     * "/a b" are not. The framework refuses a command or an observer whose
-     * path is not valid. Paths are compared byte for byte: case matters and
-     * ".." has no special meaning.
+     * "/a b" are not. It also holds at most #PHALANX_PATH_LIMIT bytes, the
+     * leading '/' and every separator included, not counting the terminating
+     * '\0', and is read at most one byte past that. The framework refuses a
+     * command or an observer whose path is not valid. Paths are compared byte
+     * for byte: case matters and ".." has no special meaning.
      */
     const char* path;
 } phalanx_command_decl;

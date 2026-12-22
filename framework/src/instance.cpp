@@ -116,11 +116,11 @@ bool fits(const char* text, std::size_t most) noexcept {
     return true;
 }
 
-// Whether a path is "/" or one or more '/'-led levels, none empty, as
-// boundary.h defines. Nothing else is interpreted, so ".." and case pass as
-// they are.
+// Whether a path is "/" or one or more '/'-led levels, none empty, and at most
+// PHALANX_PATH_LIMIT bytes, as boundary.h defines. Nothing else is
+// interpreted, so ".." and case pass as they are.
 bool valid_path(const char* path) noexcept {
-    if (path == nullptr || *path != '/') {
+    if (path == nullptr || *path != '/' || !fits(path, PHALANX_PATH_LIMIT)) {
         return false;
     }
     const std::string_view text{path};
