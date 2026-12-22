@@ -91,8 +91,6 @@ std::string format_of(const phalanx_payload* payload) {
 // payload is a std::string, whose data() is never null, so an observer always
 // gets a valid pointer, even for an empty payload.
 struct queued_command {
-    queued_command() = default;
-
     // Copies a well-formed submission. Each string is built from a pointer,
     // never default-constructed or moved: MSVC's debug library allocates even
     // in those noexcept constructors, where a failure could only end the
@@ -359,7 +357,8 @@ class instance::state {
                       phalanx_stage stage);
     name_id intern(const module_record& module, const char* name);
     phalanx_submit_result enqueue(const char* path, const phalanx_payload* payload);
-    bool next(queued_command& command);
+    const queued_command* next();
+    void finish();
     std::vector<observer_call> matching(const std::string& path, phalanx_stage stage);
     void run_stage(const std::string& path, phalanx_stage stage,
                    const phalanx_command_surface& command);
@@ -520,17 +519,21 @@ phalanx_submit_result instance::state::enqueue(const char* path, const phalanx_p
     return PHALANX_SUBMIT_ACCEPTED;
 }
 
-// Waits for the next command. False once stopping and nothing is left, so
-// commands already accepted are always processed.
-bool instance::state::next(queued_command& command) {
+// Waits for the next command and returns it where it is queued, or null once
+// stopping and nothing is left, so commands already accepted are always
+// processed. It is never moved or copied out; see queued_command. Submissions
+// only add at the back, which leaves a reference to the front valid, and only
+// the worker removes it, so it is read without the lock.
+const queued_command* instance::state::next() {
     std::unique_lock lock{mutex_};
     ready_.wait(lock, [this] { return stopping_ || !commands_.empty(); });
-    if (commands_.empty()) {
-        return false;
-    }
-    command = std::move(commands_.front());
+    return commands_.empty() ? nullptr : &commands_.front();
+}
+
+// Removes the command next returned, once the worker is done with it.
+void instance::state::finish() {
+    const std::scoped_lock lock{mutex_};
     commands_.pop_front();
-    return true;
 }
 
 // Resolves one stage's observers for a path. Copied out under the lock, so
@@ -569,18 +572,18 @@ void instance::state::run_stage(const std::string& path, phalanx_stage stage,
 }
 
 // Each stage resolves its observers as it starts, so an observer registered
-// mid-command can take part only in a later stage. The command stays in this
-// worker's hands until its last stage ends, which keeps every observer's view
-// of the payload valid during its call.
+// mid-command can take part only in a later stage. The command stays queued
+// until its last stage ends, which keeps every observer's view of the payload
+// valid during its call.
 void instance::state::work() {
-    queued_command command;
-    while (next(command)) {
-        const phalanx_payload payload{command.payload.data(), command.payload.size(),
-                                      command.format.c_str()};
+    while (const auto* command = next()) {
+        const phalanx_payload payload{command->payload.data(), command->payload.size(),
+                                      command->format.c_str()};
         const phalanx_command_surface surface{&payload};
         for (const auto stage : stage_order) {
-            run_stage(command.path, stage, surface);
+            run_stage(command->path, stage, surface);
         }
+        finish();
     }
 }
 
