@@ -1,6 +1,7 @@
 // The phalanx host: creates the first instance, registers the compiled-in
 // modules, and submits the startup description as the one start command.
 #include "compiled_modules.hpp"
+#include "refusal.hpp"
 
 #include <phalanx/framework.hpp>
 
@@ -38,8 +39,9 @@ int main(int argc, char** argv) {
 
     std::cout << "phalanx " << phalanx::framework_version() << '\n';
     for (const phalanx_module_info* module : phalanx::host::compiled_modules()) {
-        if (phalanx::check_module(*module) != phalanx::connect_result::accepted) {
-            std::cerr << "phalanx: module '" << module->name << "' refused\n";
+        const auto result = phalanx::check_module(*module);
+        if (result != phalanx::connect_result::accepted) {
+            std::cerr << "phalanx: " << phalanx::host::refusal_message(*module, result) << '\n';
             return 1;
         }
         std::cout << "  module " << module->name << ' ' << module->version << '\n';
