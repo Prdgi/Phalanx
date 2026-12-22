@@ -70,6 +70,11 @@ class instance {
     /**
      * @brief Stops accepting commands, finishes those already submitted, then
      * stops the worker. Calling it again does nothing.
+     *
+     * Returns even if memory has run out: a command whose observers the worker
+     * cannot resolve for lack of memory is then given one more attempt at most.
+     * If that fails too, the command is marked as failed, and no observer of
+     * that stage or a later one runs for it.
      */
     void stop();
 

@@ -290,6 +290,11 @@ typedef struct phalanx_module_surface {
     /**
      * @brief Submits a command. Never waits for it to be processed.
      *
+     * If the framework runs out of memory while processing an accepted command,
+     * it holds the command, takes no other, and tries again until it can go on.
+     * It gives up only when the instance is stopped first: the command's
+     * remaining observers then never run.
+     *
      * The framework copies the command and its payload before returning, so
      * the caller's buffers need stay valid only during the call, and the
      * caller still owns them. The copy is made while the instance's queue is
