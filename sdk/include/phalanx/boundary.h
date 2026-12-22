@@ -21,8 +21,9 @@ extern "C" {
  * A module declares the boundary version it was built against, and the
  * framework refuses every version but its own. Raised on every change to this
  * surface that a module built against the older header could notice: a field
- * added, removed, reordered or retyped, a function signature changed, or an
- * enumerator's value or meaning changed. Pre-release included. See
+ * added, removed, reordered or retyped, a function signature changed, an
+ * enumerator's value or meaning changed, or #PHALANX_FORMAT_LIMIT changed.
+ * Pre-release included. See
  * docs/adr/0003-every-change-to-the-c-surface-raises-the-boundary-version.md.
  *
  * Never changes, in any version, so that the framework can always read the

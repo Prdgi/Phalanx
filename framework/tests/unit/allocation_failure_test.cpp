@@ -10,6 +10,7 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <iterator>
 #include <new>
 #include <string>
 #include <vector>
@@ -232,11 +233,12 @@ TEST_CASE("a command whose processing fails to allocate is cut short between sta
         }
         // A command may also run in full: sorting its observers asks for spare
         // memory, and does without when there is none.
-        const auto* const cut = std::ranges::find(cut_short, run.order);
-        if (cut == cut_short.end()) {
+        const auto cut = static_cast<std::size_t>(
+            std::ranges::distance(cut_short.begin(), std::ranges::find(cut_short, run.order)));
+        if (cut == cut_short.size()) {
             REQUIRE(run.order == phalanx_tests::full_run);
         } else {
-            ++times.at(static_cast<std::size_t>(cut - cut_short.begin()));
+            ++times.at(cut);
         }
     }
 
@@ -248,7 +250,7 @@ TEST_CASE("a command whose processing fails to allocate is cut short between sta
 
 TEST_CASE("each command there is no memory for is skipped, and the next one runs in full",
           "[allocation]") {
-    // The instance is stopped while they wait, so stopping also gets past them.
+    // Many may still be waiting when the instance stops: it gets past them too.
     const auto run = phalanx_tests::run_on_worker({.succeeding = 0, .failing = 50, .targets = 51});
 
     REQUIRE(run.failed);

@@ -209,11 +209,12 @@ std::optional<phalanx_stage> declared_stage(const phalanx_observer_decl& observe
     return std::nullopt;
 }
 
-// The functions below work out, on the worker, which observers run and in what
-// order. Each fills a container its caller owns, built with a size: MSVC's
-// debug library allocates even in the noexcept default and move constructors
-// of a container, where a failure could only end the process. Built this way,
-// every failure is a std::bad_alloc that run_stage catches.
+// The functions from here to instance::state::match work out, on the worker,
+// which observers run and in what order. None of them default-constructs,
+// moves or returns a container: MSVC's debug library allocates even in those
+// noexcept constructors, where a failure could only end the process. Built
+// from a size or from values instead, every failure is a std::bad_alloc that
+// run_stage catches.
 
 // Whether either one's declarations put `first` before `second`.
 bool runs_before(const ordering& first, const ordering& second) noexcept {
