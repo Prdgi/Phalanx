@@ -34,6 +34,12 @@ extern "C" {
 #define PHALANX_BOUNDARY_VERSION 3
 
 /**
+ * @brief The most bytes a payload's format tag may hold, not counting its
+ * terminating '\0'.
+ */
+#define PHALANX_FORMAT_LIMIT 255
+
+/**
  * @brief What a module declares about itself when it connects.
  *
  * A module is known by its provider and name together: no two modules of one
@@ -98,7 +104,9 @@ typedef struct phalanx_payload {
     /**
      * @brief The payload's format, such as "application/json". When
      * submitting, null or "" for none. As the framework hands it to an
-     * observer, never null, and "" when the submitter set none.
+     * observer, never null, and "" when the submitter set none. At most
+     * #PHALANX_FORMAT_LIMIT bytes, not counting the terminating '\0'; a
+     * longer one is refused.
      */
     const char* format;
 } phalanx_payload;
@@ -300,11 +308,14 @@ typedef struct phalanx_module_surface {
      * @param command The command. Refused if null, or if its path is not
      * valid; see phalanx_command_decl::path.
      * @param payload The command's payload, or null for an empty payload with
-     * no format. Refused if its data is null and its size is not 0, or if it
-     * is over the instance's size limit: its size plus the length of its
-     * format, without the terminating '\0', may not exceed the limit the host
-     * set when it created the instance. The size is checked before any byte is
-     * read, and the format is read at most one byte past the limit.
+     * no format. Refused if its data is null and its size is not 0, if its
+     * format is longer than #PHALANX_FORMAT_LIMIT bytes, or if it is over the
+     * instance's size limit: its size plus the length of its format may not
+     * exceed the limit the host set when it created the instance. Neither
+     * length counts the terminating '\0'. The size is checked before any byte
+     * is read, and the format is read at most one byte past #PHALANX_FORMAT_LIMIT
+     * or the room the data leaves under the instance's limit, whichever is
+     * smaller.
      * @return Whether the command was accepted.
      */
     phalanx_submit_result (*submit)(void* module, const phalanx_command_decl* command,

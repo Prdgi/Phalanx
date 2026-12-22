@@ -1074,6 +1074,40 @@ TEST_CASE("a payload with null data and a size over the limit is refused", "[ins
     REQUIRE(observed.runs == 0);
 }
 
+TEST_CASE("a format tag at its bound is accepted and one byte over is refused", "[instance]") {
+    STATIC_REQUIRE(PHALANX_FORMAT_LIMIT == 255);
+    phalanx::instance instance;
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+    const std::string at_bound(PHALANX_FORMAT_LIMIT, 'x');
+    const std::string over = at_bound + 'x';
+
+    REQUIRE(submit_c(c_surface, nullptr, 0, over.c_str()) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit_c(c_surface, nullptr, 0, at_bound.c_str()) == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].format == at_bound);
+}
+
+// As above, but the tag's own bound is what stops the read: the payload limit
+// leaves room for any tag, even at its largest.
+TEST_CASE("a format tag over its bound is read no further than one byte past it", "[instance]") {
+    phalanx::instance instance{
+        phalanx::instance_options{.payload_limit = std::numeric_limits<std::size_t>::max()}};
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+    const auto tag = std::make_unique<char[]>(PHALANX_FORMAT_LIMIT + 1);
+    std::fill_n(tag.get(), PHALANX_FORMAT_LIMIT + 1, 'x');
+
+    REQUIRE(submit_c(c_surface, nullptr, 0, tag.get()) == PHALANX_SUBMIT_REFUSED);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
 TEST_CASE("each instance has the limit it was created with", "[instance]") {
     phalanx::instance smaller{phalanx::instance_options{.payload_limit = 2}};
     phalanx::instance larger{phalanx::instance_options{.payload_limit = 3}};

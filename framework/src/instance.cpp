@@ -144,9 +144,11 @@ bool well_formed(const phalanx_command_decl* command, const phalanx_payload* pay
 }
 
 // Whether a payload's data and format tag together hold at most `limit` bytes,
-// the tag counted without its terminating '\0'. A null payload is empty. The
-// size is compared before anything is read, and the tag is read only up to the
-// first byte past the limit, so an oversized payload is never read in full.
+// and the tag at most PHALANX_FORMAT_LIMIT of them, counted without its
+// terminating '\0'. A null payload is empty. The size is compared before
+// anything is read, and the tag is read only up to the first byte past the
+// smaller of its own limit and the room the data leaves, so an oversized payload
+// is never read in full.
 bool within_limit(const phalanx_payload* payload, std::size_t limit) noexcept {
     if (payload == nullptr) {
         return true;
@@ -154,7 +156,8 @@ bool within_limit(const phalanx_payload* payload, std::size_t limit) noexcept {
     if (payload->size > limit) {
         return false;
     }
-    return payload->format == nullptr || fits(payload->format, limit - payload->size);
+    const auto room = std::min<std::size_t>(limit - payload->size, PHALANX_FORMAT_LIMIT);
+    return payload->format == nullptr || fits(payload->format, room);
 }
 
 bool absent(const char* text) noexcept { return text == nullptr || *text == '\0'; }

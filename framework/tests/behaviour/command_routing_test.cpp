@@ -359,6 +359,29 @@ SCENARIO("a payload over the size limit is refused") {
     }
 }
 
+SCENARIO("a format tag over its own bound is refused") {
+    GIVEN("a module whose Handle observer on /a reads each command") {
+        phalanx::instance instance;
+        reading_module reader;
+        const auto surface = connect(instance);
+        reader.start(surface, "/a");
+        const std::string at_bound(PHALANX_FORMAT_LIMIT, 'x');
+        const std::string over = at_bound + 'x';
+
+        WHEN("it submits a tag one byte over the bound, then one at it") {
+            const auto refused = surface.submit("/a", {}, over.c_str());
+            const auto accepted = surface.submit("/a", {}, at_bound.c_str());
+            instance.stop();
+
+            THEN("only the tag at the bound reaches the observer") {
+                REQUIRE(refused == phalanx::submit_result::refused);
+                REQUIRE(accepted == phalanx::submit_result::accepted);
+                REQUIRE(reader.format == at_bound);
+            }
+        }
+    }
+}
+
 SCENARIO("a command sent to a malformed path is refused") {
     GIVEN("an instance with a module whose Handle observer is on /") {
         phalanx::instance instance;
