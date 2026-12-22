@@ -1091,8 +1091,9 @@ TEST_CASE("a format tag at its bound is accepted and one byte over is refused", 
     REQUIRE(observed.reads[0].format == at_bound);
 }
 
-// As above, but the tag's own bound is what stops the read: the payload limit
-// leaves room for any tag, even at its largest.
+// As in "a format tag over the limit is read no further than one byte past it",
+// the tag has no terminator, but its own bound is what stops the read: the
+// payload limit leaves room for any tag, even at its largest.
 TEST_CASE("a format tag over its bound is read no further than one byte past it", "[instance]") {
     phalanx::instance instance{
         phalanx::instance_options{.payload_limit = std::numeric_limits<std::size_t>::max()}};
