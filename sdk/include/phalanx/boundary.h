@@ -275,9 +275,9 @@ typedef enum phalanx_register_result {
  *
  * Its functions never throw, so no C++ exception ever reaches the module. A
  * call the framework cannot complete for lack of memory is refused, and leaves
- * nothing registered or queued; what happens when memory runs out after a
- * command is accepted, see #submit. Changing it, a function's signature included,
- * raises #PHALANX_BOUNDARY_VERSION.
+ * nothing registered or queued. For memory that runs out after a command is
+ * accepted, see phalanx_module_surface::submit. Changing it, a function's
+ * signature included, raises #PHALANX_BOUNDARY_VERSION.
  */
 typedef struct phalanx_module_surface {
     /**
