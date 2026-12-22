@@ -455,3 +455,29 @@ TEST_CASE("a command given up on runs no later stage, even once memory is back",
     // observer never ran unchecked.
     REQUIRE(stopping.worker.order() == "gh");
 }
+
+TEST_CASE("modules can submit without delay while the worker waits for memory", "[allocation]") {
+    constexpr int submissions = 20;
+    starved_worker worker;
+    worker.failures = std::numeric_limits<std::size_t>::max();
+    work_observers observers{worker};
+    phalanx::instance instance;
+    const auto& c_surface = connect_c(instance);
+    observers.register_with(c_surface);
+    submit_to(c_surface, "/arm");
+    submit_to(c_surface, "/work");
+    REQUIRE(worker.armed.try_acquire_for(patience));
+
+    std::chrono::steady_clock::duration submitting{0};
+    for (int submission = 0; submission < submissions; ++submission) {
+        // Lets the worker return to its wait between submissions.
+        std::this_thread::sleep_for(std::chrono::milliseconds{10});
+        const auto asked = std::chrono::steady_clock::now();
+        submit_to(c_surface, "/work");
+        submitting += std::chrono::steady_clock::now() - asked;
+    }
+
+    // If the wait held the lock, nearly every submission would sit out most of
+    // its 100 ms, about two seconds in all.
+    REQUIRE(submitting < std::chrono::milliseconds{500});
+}
