@@ -52,12 +52,12 @@ struct target_observer {
 
     static void run(const phalanx_command_surface* /*command*/, void* self) {
         const auto& observer = *static_cast<target_observer*>(self);
-        auto& state = *observer.state;
-        state.order.at(state.ran++) = observer.label;
+        auto& shared = *observer.state;
+        shared.order.at(shared.ran++) = observer.label;
         // A target that ran in full needs no more memory: a failure still to
         // come would hit the command after it.
         if (observer.label == 'c') {
-            state.stop_failing();
+            shared.stop_failing();
         }
     }
 };

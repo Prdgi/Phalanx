@@ -209,8 +209,8 @@ std::optional<phalanx_stage> declared_stage(const phalanx_observer_decl& observe
     return std::nullopt;
 }
 
-// The functions from here to instance::state::match work out, on the worker,
-// which observers run and in what order. None of them default-constructs,
+// The ordering functions below and instance::state::match work out, on the
+// worker, which observers run and in what order. None of them default-constructs,
 // moves or returns a container: MSVC's debug library allocates even in those
 // noexcept constructors, where a failure could only end the process. Built
 // from a size or from values instead, every failure is a std::bad_alloc that
