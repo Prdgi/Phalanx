@@ -73,8 +73,8 @@ class instance {
      *
      * Returns even if memory has run out: a command whose observers the worker
      * cannot resolve for lack of memory is then given one more attempt at most.
-     * If that fails too, the command is marked as failed, and no observer of
-     * that stage or a later one runs for it.
+     * If that fails too, no observer of that stage or a later one runs for the
+     * command, and nothing reports it.
      */
     void stop();
 

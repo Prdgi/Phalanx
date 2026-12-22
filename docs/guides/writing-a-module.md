@@ -45,7 +45,7 @@ if (surface.submit("/chat/say", std::as_bytes(std::span{text}), "application/jso
 
 `submit` and `observe` are `[[nodiscard]]`, so the compiler warns about a call that ignores the answer: a refused command is never queued, and a refused observer never runs. Neither ever throws: when the framework runs out of memory, the call is refused.
 
-An accepted command is not dropped when memory runs out later, while it is processed. The framework holds it, takes no other command, and tries again every 100 ms until it can go on, so observers still run once each and in order; modules can still submit meanwhile. Only if the instance is stopped while memory is still short does the framework give up: the command is marked as failed, and its remaining observers never run ([ADR 0004](../adr/0004-the-worker-holds-a-command-it-cannot-prepare.md)). This covers the framework's own allocations, not an observer's: an observer must not let an exception escape.
+An accepted command is not dropped when memory runs out later, while it is processed. The framework holds it, takes no other command, and tries again every 100 ms until it can go on, so observers still run once each and in order; modules can still submit meanwhile. Only if the instance is stopped while memory is still short does the framework give up: the command's remaining observers never run, and nothing reports it ([ADR 0004](../adr/0004-the-worker-holds-a-command-it-cannot-prepare.md)). This covers the framework's own allocations, not an observer's: an observer must not let an exception escape.
 
 An observer reads them through the command surface it is handed. The view is read-only and valid only during the observer's call, and the framework owns the memory, so copy anything you need to keep:
 
