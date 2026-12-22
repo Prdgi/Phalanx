@@ -7,8 +7,10 @@
 
 #include <atomic>
 #include <chrono>
+#include <limits>
 #include <new>
 #include <optional>
+#include <semaphore>
 #include <string>
 #include <thread>
 #include <vector>
@@ -225,6 +227,8 @@ struct starved_worker {
     bool failed = false;
     std::string ran = std::string(64, '\0');
     std::size_t count = 0;
+    std::counting_semaphore<> armed{0};
+    std::counting_semaphore<> concluded{0};
 
     struct observed {
         starved_worker* owner;
@@ -234,6 +238,7 @@ struct starved_worker {
     static void arm(const phalanx_command_surface* /*command*/, void* self) {
         auto& worker = *static_cast<starved_worker*>(self);
         worker.starved.emplace(worker.succeeding, worker.failures);
+        worker.armed.release();
     }
 
     static void record(const phalanx_command_surface* /*command*/, void* entry) {
@@ -248,10 +253,14 @@ struct starved_worker {
             worker.failed = worker.starved->failed();
             worker.starved.reset();
         }
+        worker.concluded.release();
     }
 
     [[nodiscard]] std::string order() const { return ran.substr(0, count); }
 };
+
+// How long a test waits for the worker before it gives up.
+constexpr std::chrono::seconds patience{10};
 
 // Observers in every stage, at two depths, with declarations that order some and
 // conflict among others, so that preparing a command makes every kind of
@@ -306,6 +315,9 @@ TEST_CASE("each allocation the worker makes for a command can fail without losin
             submit_to(c_surface, "/arm");
             submit_to(c_surface, "/work");
             submit_to(c_surface, "/work");
+            // Stopping first would give up on a command instead of retrying it.
+            REQUIRE(worker.concluded.try_acquire_for(patience));
+            REQUIRE(worker.concluded.try_acquire_for(patience));
         }
         INFO("allocations that succeeded before one failed: " << succeeding);
         // The leading r is the observer on / running for /arm.
@@ -326,6 +338,7 @@ struct stopwatch {
     std::optional<phalanx_tests::failing_allocations> starved;
     std::chrono::steady_clock::time_point armed;
     std::chrono::steady_clock::time_point ran;
+    std::binary_semaphore done{0};
 
     static void arm(const phalanx_command_surface* /*command*/, void* self) {
         auto& watch = *static_cast<stopwatch*>(self);
@@ -337,6 +350,7 @@ struct stopwatch {
         auto& watch = *static_cast<stopwatch*>(self);
         watch.ran = std::chrono::steady_clock::now();
         watch.starved.reset();
+        watch.done.release();
     }
 };
 
@@ -355,10 +369,33 @@ TEST_CASE("the worker waits between its attempts to prepare a command", "[alloca
 
     submit_to(c_surface, "/arm");
     submit_to(c_surface, "/work");
-    std::this_thread::sleep_for(std::chrono::seconds{1});
+    REQUIRE(watch.done.try_acquire_for(patience));
     instance.stop();
 
     // Three attempts fail, each followed by a wait of 100 ms; the bound leaves
     // room for a coarse clock.
     REQUIRE(watch.ran - watch.armed >= std::chrono::milliseconds{250});
+}
+
+TEST_CASE("stop returns while memory never comes back, giving up on each waiting command",
+          "[allocation]") {
+    constexpr int waiting = 50;
+    starved_worker worker;
+    worker.failures = std::numeric_limits<std::size_t>::max();
+    work_observers observers{worker};
+    phalanx::instance instance;
+    const auto& c_surface = connect_c(instance);
+    observers.register_with(c_surface);
+    submit_to(c_surface, "/arm");
+    REQUIRE(worker.armed.try_acquire_for(patience));
+    for (int command = 0; command < waiting; ++command) {
+        submit_to(c_surface, "/work"); // Accepted while the worker is short of memory.
+    }
+
+    const auto asked = std::chrono::steady_clock::now();
+    instance.stop();
+
+    // Waiting 100 ms for each command would take five seconds.
+    REQUIRE(std::chrono::steady_clock::now() - asked < std::chrono::seconds{2});
+    REQUIRE(worker.order() == "r");
 }

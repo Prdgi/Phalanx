@@ -6,7 +6,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
+#include <chrono>
+#include <limits>
 #include <optional>
+#include <semaphore>
 #include <string>
 #include <vector>
 
@@ -45,10 +48,13 @@ struct starving_module {
     std::size_t failures = 0;
     std::optional<phalanx_tests::failing_allocations> starved;
     std::vector<std::string> ran;
+    std::counting_semaphore<> armed{0};
+    std::counting_semaphore<> recorded{0};
 
     static void arm(const phalanx_command_surface* /*command*/, void* self) {
         auto& module = *static_cast<starving_module*>(self);
         module.starved.emplace(0, module.failures);
+        module.armed.release();
     }
 
     static void record(const phalanx_command_surface* command, void* self) {
@@ -56,6 +62,7 @@ struct starving_module {
         module.starved.reset();
         module.ran.emplace_back(static_cast<const char*>(command->payload->data),
                                 command->payload->size);
+        module.recorded.release();
     }
 
     void register_with(const phalanx_module_surface& surface) {
@@ -88,10 +95,34 @@ SCENARIO("a command the framework cannot prepare for lack of memory runs once it
             submit(c_surface, "/arm", "");
             submit(c_surface, "/work", "first");
             submit(c_surface, "/work", "second");
+            // Stopping first would give up on a command instead of retrying it.
+            REQUIRE(module.recorded.try_acquire_for(std::chrono::seconds{10}));
+            REQUIRE(module.recorded.try_acquire_for(std::chrono::seconds{10}));
             instance.stop();
 
             THEN("both run, in the order submitted") {
                 REQUIRE(module.ran == std::vector<std::string>{"first", "second"});
+            }
+        }
+    }
+}
+
+SCENARIO("a host can stop an instance that has run out of memory for good") {
+    GIVEN("a worker whose allocations will all fail") {
+        starving_module module;
+        module.failures = std::numeric_limits<std::size_t>::max();
+        phalanx::instance instance;
+        const auto& c_surface = connect_c(instance);
+        module.register_with(c_surface);
+        submit(c_surface, "/arm", "");
+        REQUIRE(module.armed.try_acquire_for(std::chrono::seconds{10}));
+
+        WHEN("a command reaches it and the host stops the instance") {
+            submit(c_surface, "/work", "first");
+            instance.stop();
+
+            THEN("the stop returns, and the command's observers never ran") {
+                REQUIRE(module.ran.empty());
             }
         }
     }

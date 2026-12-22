@@ -364,9 +364,10 @@ class instance::state {
     const queued_command* next();
     void finish();
     void pause();
+    bool stopping();
     void matching(const std::string& path, phalanx_stage stage, std::vector<observer_call>& calls);
-    void run_stage(const std::string& path, phalanx_stage stage,
-                   const phalanx_command_surface& command);
+    [[nodiscard]] bool run_stage(const std::string& path, phalanx_stage stage,
+                                 const phalanx_command_surface& command);
     void work();
 
     std::mutex mutex_;
@@ -548,6 +549,11 @@ void instance::state::pause() {
     ready_.wait_for(lock, retry_wait, [this] { return stopping_; });
 }
 
+bool instance::state::stopping() {
+    const std::scoped_lock lock{mutex_};
+    return stopping_;
+}
+
 // Resolves one stage's observers for a path. Copied out under the lock, so
 // observers run without holding it. The observers covering one path are all
 // prefixes of it, so the length of an observer's path is its depth, and sorting
@@ -583,20 +589,28 @@ void instance::state::matching(const std::string& path, phalanx_stage stage,
 // resolves the stage again until it succeeds.
 // Skipping it instead would run later stages without its checks. Only the
 // resolving is retried, never an observer.
-void instance::state::run_stage(const std::string& path, phalanx_stage stage,
+// Once the instance is stopping, a stage gets one more attempt at most, so that
+// stop returns even if memory never comes back: false means the stage could not
+// be resolved and none of its observers ran.
+bool instance::state::run_stage(const std::string& path, phalanx_stage stage,
                                 const phalanx_command_surface& command) {
     std::optional<std::vector<observer_call>> calls;
     for (;;) {
+        const bool last_attempt = stopping();
         try {
             matching(path, stage, calls.emplace(0));
             break;
         } catch (const std::bad_alloc&) {
+            if (last_attempt) {
+                return false;
+            }
             pause();
         }
     }
     for (const auto& found : *calls) {
         found.run(&command, found.user_data);
     }
+    return true;
 }
 
 // Each stage resolves its observers as it starts, so an observer registered
@@ -609,7 +623,11 @@ void instance::state::work() {
                                       command->format.c_str()};
         const phalanx_command_surface surface{&payload};
         for (const auto stage : stage_order) {
-            run_stage(command->path, stage, surface);
+            // A command whose stage cannot be resolved has failed: no later
+            // stage runs, as it would run without that stage's checks.
+            if (!run_stage(command->path, stage, surface)) {
+                break;
+            }
         }
         finish();
     }
