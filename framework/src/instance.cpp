@@ -526,10 +526,10 @@ phalanx_submit_result instance::state::enqueue(const char* path, const phalanx_p
 }
 
 // Waits for the next command and returns it where it is queued, or null once
-// stopping and nothing is left, so commands already accepted are always
-// processed. It is never moved or copied out; see queued_command. Submissions
-// only add at the back, which leaves a reference to the front valid, and only
-// the worker removes it, so it is read without the lock.
+// stopping and nothing is left, so every command already accepted reaches the
+// worker. It is never moved or copied out; see queued_command. Submissions only
+// add at the back, which leaves a reference to the front valid, and only the
+// worker removes it, so it is read without the lock.
 const queued_command* instance::state::next() {
     std::unique_lock lock{mutex_};
     ready_.wait(lock, [this] { return stopping_ || !commands_.empty(); });
