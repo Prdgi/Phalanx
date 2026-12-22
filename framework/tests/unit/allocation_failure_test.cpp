@@ -399,3 +399,59 @@ TEST_CASE("stop returns while memory never comes back, giving up on each waiting
     REQUIRE(std::chrono::steady_clock::now() - asked < std::chrono::seconds{2});
     REQUIRE(worker.order() == "r");
 }
+
+namespace {
+
+// Fails the first attempt to prepare the command after /arm, once the instance
+// is stopping, so that attempt is also the last.
+struct stopping_worker {
+    const phalanx_module_surface* surface = nullptr;
+    starved_worker worker;
+    std::binary_semaphore queued{0};
+
+    // A module learns that the instance is stopping only from a refused
+    // submission. Nothing observes /probe.
+    static void arm(const phalanx_command_surface* /*command*/, void* self) {
+        auto& stopping = *static_cast<stopping_worker*>(self);
+        if (!stopping.queued.try_acquire_for(patience)) {
+            return;
+        }
+        const phalanx_command_decl probe{"/probe"};
+        while (stopping.surface->submit(stopping.surface->module, &probe, nullptr) ==
+               PHALANX_SUBMIT_ACCEPTED) {
+            std::this_thread::sleep_for(std::chrono::milliseconds{1});
+        }
+        stopping.worker.starved.emplace(0, 1);
+    }
+};
+
+} // namespace
+
+TEST_CASE("a command given up on runs no later stage, even once memory is back", "[allocation]") {
+    stopping_worker stopping;
+    starved_worker::observed gate{&stopping.worker, 'g'};
+    starved_worker::observed handle{&stopping.worker, 'h'};
+    phalanx::instance instance;
+    const auto& c_surface = connect_c(instance);
+    stopping.surface = &c_surface;
+    const phalanx_observer_decl arming{
+        "/arm", PHALANX_STAGE_CONCLUDE, &stopping_worker::arm, &stopping, nullptr, nullptr,
+        nullptr};
+    const phalanx_observer_decl gating{
+        "/work", PHALANX_STAGE_GATE, &starved_worker::record, &gate, nullptr, nullptr, nullptr};
+    const phalanx_observer_decl handling{
+        "/work", PHALANX_STAGE_HANDLE, &starved_worker::record, &handle, nullptr, nullptr, nullptr};
+    REQUIRE(c_surface.register_observer(c_surface.module, &arming) == PHALANX_REGISTER_ACCEPTED);
+    REQUIRE(c_surface.register_observer(c_surface.module, &gating) == PHALANX_REGISTER_ACCEPTED);
+    REQUIRE(c_surface.register_observer(c_surface.module, &handling) == PHALANX_REGISTER_ACCEPTED);
+
+    submit_to(c_surface, "/arm");
+    submit_to(c_surface, "/work");
+    submit_to(c_surface, "/work");
+    stopping.queued.release();
+    instance.stop();
+
+    // Only the second command ran: the first failed at Gate, so its Handle
+    // observer never ran unchecked.
+    REQUIRE(stopping.worker.order() == "gh");
+}
