@@ -105,6 +105,17 @@ struct queued_command {
     std::string format;
 };
 
+// Whether a C string holds at most `most` bytes before its terminating '\0',
+// reading no further than one byte past them.
+bool fits(const char* text, std::size_t most) noexcept {
+    for (std::size_t at = 0; text[at] != '\0'; ++at) {
+        if (at == most) {
+            return false;
+        }
+    }
+    return true;
+}
+
 // Whether a path is "/" or one or more '/'-led levels, none empty, as
 // boundary.h defines. Nothing else is interpreted, so ".." and case pass as
 // they are.
@@ -143,16 +154,7 @@ bool within_limit(const phalanx_payload* payload, std::size_t limit) noexcept {
     if (payload->size > limit) {
         return false;
     }
-    if (payload->format == nullptr) {
-        return true;
-    }
-    const std::size_t room = limit - payload->size;
-    for (std::size_t at = 0; payload->format[at] != '\0'; ++at) {
-        if (at == room) {
-            return false;
-        }
-    }
-    return true;
+    return payload->format == nullptr || fits(payload->format, limit - payload->size);
 }
 
 bool absent(const char* text) noexcept { return text == nullptr || *text == '\0'; }
