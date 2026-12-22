@@ -30,6 +30,16 @@ std::string_view reason_name(phalanx::connect_result result) noexcept {
     return "unknown reason";
 }
 
+// Prints only the fields check_module has passed by the time it gives result:
+// a later field may be null, or laid out differently by another version.
+void print_refusal(const phalanx_module_info& module, phalanx::connect_result result) {
+    std::cerr << "phalanx: module ";
+    if (result == phalanx::connect_result::missing_provider) {
+        std::cerr << '\'' << module.name << "' " << module.version << ' ';
+    }
+    std::cerr << "refused: " << reason_name(result) << '\n';
+}
+
 bool read_file(const char* path, std::string& text) {
     std::ifstream file{path, std::ios::binary};
     if (!file) {
@@ -59,7 +69,7 @@ int main(int argc, char** argv) {
     for (const phalanx_module_info* module : phalanx::host::compiled_modules()) {
         const phalanx::connect_result result = phalanx::check_module(*module);
         if (result != phalanx::connect_result::accepted) {
-            std::cerr << "phalanx: module refused: " << reason_name(result) << '\n';
+            print_refusal(*module, result);
             return 1;
         }
         std::cout << "  module " << module->name << ' ' << module->version << '\n';
