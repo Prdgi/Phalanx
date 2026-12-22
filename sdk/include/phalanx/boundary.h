@@ -157,7 +157,9 @@ typedef struct phalanx_command_surface {
  * to any path below it.
  *
  * It runs on the instance's worker thread, not on the thread that submitted
- * the command.
+ * the command. It must not let a C++ exception out, its own std::bad_alloc
+ * included: that ends the process. When memory runs out, the framework may
+ * skip it; see phalanx_module_surface::submit.
  *
  * @param command The command surface for the command being processed.
  * @param user_data The value the module declared with the observer.
@@ -273,7 +275,8 @@ typedef enum phalanx_register_result {
  *
  * Its functions never throw, so no C++ exception ever reaches the module. A
  * call the framework cannot complete for lack of memory is refused, and leaves
- * nothing registered or queued. Changing it, a function's signature included,
+ * nothing registered or queued; what happens when memory runs out after a
+ * command is accepted, see #submit. Changing it, a function's signature included,
  * raises #PHALANX_BOUNDARY_VERSION.
  */
 typedef struct phalanx_module_surface {
@@ -308,6 +311,13 @@ typedef struct phalanx_module_surface {
      * caller still owns them. The copy is made while the instance's queue is
      * locked, so a call may wait briefly while another module's command is
      * copied.
+     *
+     * An accepted command may still not be processed in full. When the
+     * framework has no memory to work out which observers run in one of its
+     * stages, it skips the rest of the command: no observer runs in that stage
+     * or a later one, Conclude included. Stages that already ran are not
+     * undone, nothing reports the skip, and the instance goes on with the next
+     * command.
      * @param module This surface's own phalanx_module_surface::module handle. Refused if null; any
      * value other than this surface's own handle is undefined behaviour.
      * @param command The command. Refused if null, or if its path is not

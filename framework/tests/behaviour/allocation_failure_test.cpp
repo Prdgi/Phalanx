@@ -1,4 +1,5 @@
 #include "../helpers/failing_allocation.hpp"
+#include "../helpers/worker_allocation.hpp"
 
 #include <phalanx/instance.hpp>
 #include <phalanx/module.hpp>
@@ -96,6 +97,20 @@ SCENARIO("an observer the framework cannot allocate is refused and never runs") 
                     REQUIRE(module.runs == 1);
                 }
             }
+        }
+    }
+}
+
+SCENARIO("a command the worker has no memory to process is skipped, and later commands run") {
+    GIVEN("an instance whose module has observers in every stage on one path") {
+        WHEN("the worker's first allocation for a command to that path fails") {
+            const auto run = phalanx_tests::run_on_worker({.succeeding = 0, .failing = 1});
+
+            THEN("none of that command's observers run") {
+                REQUIRE(run.failed);
+                REQUIRE(run.order.empty());
+            }
+            THEN("the command submitted after it runs") { REQUIRE(run.later_runs == 1); }
         }
     }
 }

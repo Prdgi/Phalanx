@@ -80,7 +80,9 @@ class module_surface {
      * @brief Submits a command. Never waits for it to be processed.
      *
      * The framework copies the path, payload and format before returning. It
-     * may wait briefly while another module's command is copied.
+     * may wait briefly while another module's command is copied. When memory
+     * runs out later, an accepted command may be cut short between stages; see
+     * phalanx_module_surface::submit.
      * @param path The command's path, such as "/a". Refused if not valid; see
      * phalanx_command_decl::path. Also refused, never thrown, when the
      * framework runs out of memory.

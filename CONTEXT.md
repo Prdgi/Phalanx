@@ -89,5 +89,5 @@ The text a host passes as the payload of the one start command it submits to its
 _Avoid_: Config file, boot script, launch settings
 
 **Handover**:
-The commands still waiting when an instance stops, which it gives to a core module to persist or drop instead of running them, so that no accepted command is lost.
+The commands still waiting when an instance stops, which it gives to a core module to persist or drop instead of running them, so that stopping loses no accepted command.
 _Avoid_: Leftovers, backlog, dead letters

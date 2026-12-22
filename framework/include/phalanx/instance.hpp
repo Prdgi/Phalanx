@@ -42,7 +42,9 @@ struct connection {
  * module set.
  *
  * Its worker starts when the instance is created. Destroying the instance
- * stops it.
+ * stops it. When there is no memory to work out which observers run in a stage
+ * of a command, the worker skips the rest of that command and goes on with the
+ * next; see phalanx_module_surface::submit.
  */
 class instance {
   public:
@@ -69,8 +71,9 @@ class instance {
     connection connect(const phalanx_module_info& info);
 
     /**
-     * @brief Stops accepting commands, finishes those already submitted, then
-     * stops the worker. Calling it again does nothing.
+     * @brief Stops accepting commands, finishes those already submitted, except
+     * any it has to skip for lack of memory, then stops the worker. Calling it
+     * again does nothing.
      */
     void stop();
 
