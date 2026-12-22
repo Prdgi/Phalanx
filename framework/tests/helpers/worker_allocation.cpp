@@ -66,6 +66,35 @@ void observe(const phalanx_module_surface& surface, const phalanx_observer_decl&
     REQUIRE(surface.register_observer(surface.module, &declared) == PHALANX_REGISTER_ACCEPTED);
 }
 
+// One observer per letter of full_run, in the order they register.
+std::array<target_observer, 8> target_observers(probe& state) {
+    return {{{&state, 'g'},
+             {&state, 'p'},
+             {&state, 'b'},
+             {&state, 'a'},
+             {&state, 'x'},
+             {&state, 'y'},
+             {&state, 'z'},
+             {&state, 'c'}}};
+}
+
+void observe_target(const phalanx_module_surface& surface,
+                    std::array<target_observer, 8>& targets) {
+    const auto on_target = [&](std::size_t index, phalanx_stage stage, const char* name = nullptr,
+                               const char* before = nullptr, const char* after = nullptr) {
+        observe(surface,
+                {"/target", stage, &target_observer::run, &targets.at(index), name, before, after});
+    };
+    on_target(0, PHALANX_STAGE_GATE);
+    on_target(1, PHALANX_STAGE_PREPARE);
+    on_target(2, PHALANX_STAGE_HANDLE, "b", nullptr, "a");
+    on_target(3, PHALANX_STAGE_HANDLE, "a");
+    on_target(4, PHALANX_STAGE_HANDLE, "x", "y");
+    on_target(5, PHALANX_STAGE_HANDLE, "y", "x");
+    on_target(6, PHALANX_STAGE_HANDLE, "z", nullptr, "y");
+    on_target(7, PHALANX_STAGE_CONCLUDE);
+}
+
 void submit(const phalanx_module_surface& surface, const char* path) {
     const phalanx_command_decl command{path};
     REQUIRE(surface.submit(surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
@@ -76,31 +105,15 @@ void submit(const phalanx_module_surface& surface, const char* path) {
 worker_run run_on_worker(const worker_failures& failures) {
     // Declared before the instance, so that they outlive its worker.
     probe state{.failures = failures};
-    std::array targets{target_observer{&state, 'g'}, target_observer{&state, 'p'},
-                       target_observer{&state, 'b'}, target_observer{&state, 'a'},
-                       target_observer{&state, 'x'}, target_observer{&state, 'y'},
-                       target_observer{&state, 'z'}, target_observer{&state, 'c'}};
+    auto targets = target_observers(state);
     phalanx::instance instance;
     const auto connection =
         instance.connect(phalanx::make_module_info("Example", "c-module", "1.0.0"));
     REQUIRE(connection.surface != nullptr);
     const auto& surface = *connection.surface;
-
-    const auto on_target = [&](std::size_t index, phalanx_stage stage, const char* name = nullptr,
-                               const char* before = nullptr, const char* after = nullptr) {
-        observe(surface,
-                {"/target", stage, &target_observer::run, &targets.at(index), name, before, after});
-    };
     observe(surface, {"/start", PHALANX_STAGE_CONCLUDE, &probe::start_failing, &state, nullptr,
                       nullptr, nullptr});
-    on_target(0, PHALANX_STAGE_GATE);
-    on_target(1, PHALANX_STAGE_PREPARE);
-    on_target(2, PHALANX_STAGE_HANDLE, "b", nullptr, "a");
-    on_target(3, PHALANX_STAGE_HANDLE, "a");
-    on_target(4, PHALANX_STAGE_HANDLE, "x", "y");
-    on_target(5, PHALANX_STAGE_HANDLE, "y", "x");
-    on_target(6, PHALANX_STAGE_HANDLE, "z", nullptr, "y");
-    on_target(7, PHALANX_STAGE_CONCLUDE);
+    observe_target(surface, targets);
     observe(surface,
             {"/later", PHALANX_STAGE_HANDLE, &probe::run_later, &state, nullptr, nullptr, nullptr});
 
