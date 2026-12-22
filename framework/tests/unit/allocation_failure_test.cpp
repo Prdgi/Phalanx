@@ -6,9 +6,11 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <atomic>
+#include <chrono>
 #include <new>
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
 namespace {
@@ -315,4 +317,48 @@ TEST_CASE("each allocation the worker makes for a command can fail without losin
     }
 
     REQUIRE(starved_attempts > 4);
+}
+
+namespace {
+
+// When the shortage started, and when the command it starved first ran.
+struct stopwatch {
+    std::optional<phalanx_tests::failing_allocations> starved;
+    std::chrono::steady_clock::time_point armed;
+    std::chrono::steady_clock::time_point ran;
+
+    static void arm(const phalanx_command_surface* /*command*/, void* self) {
+        auto& watch = *static_cast<stopwatch*>(self);
+        watch.armed = std::chrono::steady_clock::now();
+        watch.starved.emplace(0, 3);
+    }
+
+    static void run(const phalanx_command_surface* /*command*/, void* self) {
+        auto& watch = *static_cast<stopwatch*>(self);
+        watch.ran = std::chrono::steady_clock::now();
+        watch.starved.reset();
+    }
+};
+
+} // namespace
+
+TEST_CASE("the worker waits between its attempts to prepare a command", "[allocation]") {
+    stopwatch watch;
+    phalanx::instance instance;
+    const auto& c_surface = connect_c(instance);
+    const phalanx_observer_decl arming{
+        "/arm", PHALANX_STAGE_CONCLUDE, &stopwatch::arm, &watch, nullptr, nullptr, nullptr};
+    const phalanx_observer_decl running{
+        "/work", PHALANX_STAGE_HANDLE, &stopwatch::run, &watch, nullptr, nullptr, nullptr};
+    REQUIRE(c_surface.register_observer(c_surface.module, &arming) == PHALANX_REGISTER_ACCEPTED);
+    REQUIRE(c_surface.register_observer(c_surface.module, &running) == PHALANX_REGISTER_ACCEPTED);
+
+    submit_to(c_surface, "/arm");
+    submit_to(c_surface, "/work");
+    std::this_thread::sleep_for(std::chrono::seconds{1});
+    instance.stop();
+
+    // Three attempts fail, each followed by a wait of 100 ms; the bound leaves
+    // room for a coarse clock.
+    REQUIRE(watch.ran - watch.armed >= std::chrono::milliseconds{250});
 }

@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstring>
@@ -27,6 +28,9 @@
 namespace phalanx {
 
 namespace {
+
+// How long the worker waits, when it runs out of memory, before trying again.
+constexpr std::chrono::milliseconds retry_wait{100};
 
 // What the worker needs to run an observer, without its path, so a command
 // that reaches many observers copies no strings under the lock.
@@ -359,6 +363,7 @@ class instance::state {
     phalanx_submit_result enqueue(const char* path, const phalanx_payload* payload);
     const queued_command* next();
     void finish();
+    void pause();
     void matching(const std::string& path, phalanx_stage stage, std::vector<observer_call>& calls);
     void run_stage(const std::string& path, phalanx_stage stage,
                    const phalanx_command_surface& command);
@@ -536,6 +541,13 @@ void instance::state::finish() {
     commands_.pop_front();
 }
 
+// Waits before the worker tries again, without holding the lock, so modules
+// can still submit and register. A stop ends the wait early. Allocates nothing.
+void instance::state::pause() {
+    std::unique_lock lock{mutex_};
+    ready_.wait_for(lock, retry_wait, [this] { return stopping_; });
+}
+
 // Resolves one stage's observers for a path. Copied out under the lock, so
 // observers run without holding it. The observers covering one path are all
 // prefixes of it, so the length of an observer's path is its depth, and sorting
@@ -567,7 +579,8 @@ void instance::state::matching(const std::string& path, phalanx_stage stage,
 }
 
 // Running out of memory while resolving a stage's observers is not passed on:
-// none of them has run yet, so the stage is resolved again until it succeeds.
+// none of them has run yet, so the worker pauses, takes no other command, and
+// resolves the stage again until it succeeds.
 // Skipping it instead would run later stages without its checks. Only the
 // resolving is retried, never an observer.
 void instance::state::run_stage(const std::string& path, phalanx_stage stage,
@@ -578,6 +591,7 @@ void instance::state::run_stage(const std::string& path, phalanx_stage stage,
             matching(path, stage, calls.emplace(0));
             break;
         } catch (const std::bad_alloc&) {
+            pause();
         }
     }
     for (const auto& found : *calls) {
