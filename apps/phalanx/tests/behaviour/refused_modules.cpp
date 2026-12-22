@@ -12,6 +12,8 @@ namespace {
                                                          "Example"};
 [[maybe_unused]] constexpr phalanx_module_info no_provider{PHALANX_BOUNDARY_VERSION, "orphan",
                                                            "1.0.0", nullptr};
+[[maybe_unused]] constexpr phalanx_module_info colon_in_name{PHALANX_BOUNDARY_VERSION, "bad:name",
+                                                             "1.0.0", "Example"};
 
 } // namespace
 

@@ -34,8 +34,12 @@ std::string_view reason_name(phalanx::connect_result result) noexcept {
 // a later field may be null, or laid out differently by another version.
 void print_refusal(const phalanx_module_info& module, phalanx::connect_result result) {
     std::cerr << "phalanx: module ";
-    if (result == phalanx::connect_result::missing_provider) {
+    if (result == phalanx::connect_result::missing_provider ||
+        result == phalanx::connect_result::invalid_name) {
         std::cerr << '\'' << module.name << "' " << module.version << ' ';
+    }
+    if (result == phalanx::connect_result::invalid_name) {
+        std::cerr << "from '" << module.provider << "' ";
     }
     std::cerr << "refused: " << reason_name(result) << '\n';
 }

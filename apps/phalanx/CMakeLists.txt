@@ -59,4 +59,6 @@ if(PHALANX_BUILD_TESTS)
         "phalanx: module refused: unsupported_boundary")
     _phalanx_add_refusal_test(no_provider
         "phalanx: module 'orphan' 1.0.0 refused: missing_provider")
+    _phalanx_add_refusal_test(colon_in_name
+        "phalanx: module 'bad:name' 1.0.0 from 'Example' refused: invalid_name")
 endif()
