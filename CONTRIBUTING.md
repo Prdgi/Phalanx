@@ -24,6 +24,8 @@ ctest --preset coverage
 gcovr --config gcovr.cfg
 ```
 
+The preset updates its counters atomically (`-fprofile-update=atomic`), because the framework's worker thread and some tests run instrumented code on several threads at once.
+
 ### Excluding code from coverage
 
 Exclude code only when no unit test can reach it, for example a branch that needs real hardware. Mark it in the code with a gcovr marker **followed by a colon and the reason**:
