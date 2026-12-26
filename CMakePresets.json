@@ -64,8 +64,8 @@
       "displayName": "GCC with coverage instrumentation, for gcovr",
       "inherits": "gcc",
       "cacheVariables": {
-        "CMAKE_C_FLAGS": "--coverage -O0",
-        "CMAKE_CXX_FLAGS": "--coverage -O0",
+        "CMAKE_C_FLAGS": "--coverage -fprofile-update=atomic -O0",
+        "CMAKE_CXX_FLAGS": "--coverage -fprofile-update=atomic -O0",
         "CMAKE_EXE_LINKER_FLAGS": "--coverage"
       }
     },
