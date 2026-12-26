@@ -91,8 +91,6 @@ std::string format_of(const phalanx_payload* payload) {
 // payload is a std::string, whose data() is never null, so an observer always
 // gets a valid pointer, even for an empty payload.
 struct queued_command {
-    queued_command() = default;
-
     // Copies a well-formed submission. Each string is built from a pointer,
     // never default-constructed or moved: MSVC's debug library allocates even
     // in those noexcept constructors, where a failure could only end the
@@ -133,10 +131,11 @@ bool well_formed(const phalanx_command_decl* command, const phalanx_payload* pay
 }
 
 // Whether a payload's data and format tag together hold at most `limit` bytes,
-// the tag counted without its terminating '\0'. A null payload is empty. The
-// size is compared before anything is read, and the tag is read only up to the
-// first byte past the limit, so an oversized payload is never read in full.
-bool within_limit(const phalanx_payload* payload, std::size_t limit) noexcept {
+// and the tag alone at most PHALANX_FORMAT_LIMIT, the tag counted without its
+// terminating '\0'. A null payload is empty. The size is compared before
+// anything is read, and the tag is read only up to the first byte past the
+// smaller of the two bounds, so an oversized payload is never read in full.
+bool within_limits(const phalanx_payload* payload, std::size_t limit) noexcept {
     if (payload == nullptr) {
         return true;
     }
@@ -146,7 +145,7 @@ bool within_limit(const phalanx_payload* payload, std::size_t limit) noexcept {
     if (payload->format == nullptr) {
         return true;
     }
-    const std::size_t room = limit - payload->size;
+    const std::size_t room = std::min(limit - payload->size, std::size_t{PHALANX_FORMAT_LIMIT});
     for (std::size_t at = 0; payload->format[at] != '\0'; ++at) {
         if (at == room) {
             return false;
@@ -210,17 +209,24 @@ std::optional<phalanx_stage> declared_stage(const phalanx_observer_decl& observe
     return std::nullopt;
 }
 
+// The ordering functions below and instance::state::match work out, on the
+// worker, which observers run and in what order. None of them default-constructs,
+// moves or returns a container: MSVC's debug library allocates even in those
+// noexcept constructors, where a failure could only end the process. Built
+// from a size or from values instead, every failure is a std::bad_alloc that
+// run_stage catches.
+
 // Whether either one's declarations put `first` before `second`.
 bool runs_before(const ordering& first, const ordering& second) noexcept {
     return (first.before != no_name && first.before == second.name) ||
            (second.after != no_name && second.after == first.name);
 }
 
-// The observers not yet run that `from` leads to by following declarations:
-// forwards to those it runs before, or backwards to those it runs after.
-std::vector<bool> reachable(std::span<const covering> tied, const std::vector<bool>& done,
-                            std::size_t from, bool forwards) {
-    std::vector<bool> seen(tied.size(), false);
+// Marks in `seen` the observers not yet run that `from` leads to by following
+// declarations: forwards to those it runs before, or backwards to those it runs
+// after.
+void mark_reachable(std::span<const covering> tied, const std::vector<bool>& done, std::size_t from,
+                    bool forwards, std::vector<bool>& seen) {
     std::vector<std::size_t> pending{from};
     while (!pending.empty()) {
         const auto at = pending.back();
@@ -234,7 +240,6 @@ std::vector<bool> reachable(std::span<const covering> tied, const std::vector<bo
             }
         }
     }
-    return seen;
 }
 
 // Whether `candidate` heads a conflict: every observer not yet run that must
@@ -242,8 +247,10 @@ std::vector<bool> reachable(std::span<const covering> tied, const std::vector<bo
 // inside the conflict.
 bool heads_conflict(std::span<const covering> tied, const std::vector<bool>& done,
                     std::size_t candidate) {
-    const auto before = reachable(tied, done, candidate, false);
-    const auto after = reachable(tied, done, candidate, true);
+    std::vector<bool> before(tied.size(), false);
+    std::vector<bool> after(tied.size(), false);
+    mark_reachable(tied, done, candidate, false, before);
+    mark_reachable(tied, done, candidate, true, after);
     for (std::size_t index = 0; index < tied.size(); ++index) {
         if (before[index] && !after[index]) {
             return false;
@@ -270,9 +277,9 @@ std::size_t next_to_run(std::span<const covering> tied, const std::vector<std::s
     return tied.size();
 }
 
-// How many observers each observer waits on, by the declarations.
-std::vector<std::size_t> count_waiting(std::span<const covering> tied) {
-    std::vector<std::size_t> waiting(tied.size(), 0);
+// Counts in `waiting` how many observers each observer waits on, by the
+// declarations.
+void count_waiting(std::span<const covering> tied, std::vector<std::size_t>& waiting) {
     for (std::size_t first = 0; first < tied.size(); ++first) {
         for (std::size_t second = 0; second < tied.size(); ++second) {
             if (first != second && runs_before(tied[first].order, tied[second].order)) {
@@ -280,7 +287,6 @@ std::vector<std::size_t> count_waiting(std::span<const covering> tied) {
             }
         }
     }
-    return waiting;
 }
 
 // Appends observers that path depth leaves tied, in the order their
@@ -298,7 +304,8 @@ void append_in_declared_order(std::span<const covering> tied, std::vector<observ
         std::ranges::transform(tied, std::back_inserter(calls), &covering::call);
         return;
     }
-    auto waiting = count_waiting(tied);
+    std::vector<std::size_t> waiting(tied.size(), 0);
+    count_waiting(tied, waiting);
     std::vector<bool> done(tied.size(), false);
     for (auto next = next_to_run(tied, waiting, done); next < tied.size();
          next = next_to_run(tied, waiting, done)) {
@@ -321,6 +328,16 @@ bool covers(std::string_view observed, std::string_view path) noexcept {
     }
     return path.starts_with(observed) &&
            (path.size() == observed.size() || path[observed.size()] == '/');
+}
+
+// Noexcept, so that what leaves an observer is never taken for the framework's
+// own lack of memory: until observers may throw
+// (https://github.com/Prdgi/Phalanx/issues/12), it ends the process.
+void run_all(std::span<const observer_call> calls,
+             const phalanx_command_surface& command) noexcept {
+    for (const auto& call : calls) {
+        call.run(&command, call.user_data);
+    }
 }
 
 } // namespace
@@ -359,15 +376,17 @@ class instance::state {
                       phalanx_stage stage);
     name_id intern(const module_record& module, const char* name);
     phalanx_submit_result enqueue(const char* path, const phalanx_payload* payload);
-    bool next(queued_command& command);
-    std::vector<observer_call> matching(const std::string& path, phalanx_stage stage);
-    void run_stage(const std::string& path, phalanx_stage stage,
+    std::unique_ptr<queued_command> next();
+    void match(const std::string& path, phalanx_stage stage, std::vector<observer_call>& calls);
+    bool run_stage(const std::string& path, phalanx_stage stage,
                    const phalanx_command_surface& command);
+    void process(const queued_command& command);
     void work();
 
     std::mutex mutex_;
     std::condition_variable ready_;
-    std::deque<queued_command> commands_;
+    // By pointer, so the worker takes a command without allocating.
+    std::deque<std::unique_ptr<queued_command>> commands_;
     std::deque<observer> observers_;
     std::vector<std::unique_ptr<module_record>> modules_;
     // Every fully qualified observer name seen so far, by any module, so a
@@ -483,7 +502,7 @@ name_id instance::state::intern(const module_record& module, const char* name) {
 }
 
 // Noexcept because it is called from C: a submission the framework cannot
-// allocate is refused instead of unwinding into the module. A payload over the
+// allocate is refused instead of unwinding into the module. A payload over a
 // limit is refused before the lock is taken or anything is copied.
 phalanx_submit_result instance::state::submit(void* module, const phalanx_command_decl* command,
                                               const phalanx_payload* payload) noexcept {
@@ -491,7 +510,7 @@ phalanx_submit_result instance::state::submit(void* module, const phalanx_comman
         return PHALANX_SUBMIT_REFUSED;
     }
     auto& owner = *static_cast<module_record*>(module)->owner;
-    if (!within_limit(payload, owner.payload_limit_)) {
+    if (!within_limits(payload, owner.payload_limit_)) {
         return PHALANX_SUBMIT_REFUSED;
     }
     try {
@@ -505,41 +524,41 @@ phalanx_submit_result instance::state::submit(void* module, const phalanx_comman
     // GCOVR_EXCL_STOP
 }
 
-// Builds the command in place in the queue, under the lock, so that nothing is
-// moved after it is copied. If any allocation fails, the queue is left as it
-// was and the exception reaches submit.
+// Copies the command and queues it under the lock. If any allocation fails, the
+// queue is left as it was and the exception reaches submit.
 phalanx_submit_result instance::state::enqueue(const char* path, const phalanx_payload* payload) {
     {
         const std::scoped_lock lock{mutex_};
         if (stopping_) {
             return PHALANX_SUBMIT_REFUSED;
         }
-        commands_.emplace_back(path, payload);
+        commands_.push_back(std::make_unique<queued_command>(path, payload));
     }
     ready_.notify_one();
     return PHALANX_SUBMIT_ACCEPTED;
 }
 
-// Waits for the next command. False once stopping and nothing is left, so
-// commands already accepted are always processed.
-bool instance::state::next(queued_command& command) {
+// Waits for the next command. Null once stopping and nothing is left, so every
+// command already accepted gets its turn.
+std::unique_ptr<queued_command> instance::state::next() {
     std::unique_lock lock{mutex_};
     ready_.wait(lock, [this] { return stopping_ || !commands_.empty(); });
     if (commands_.empty()) {
-        return false;
+        return nullptr;
     }
-    command = std::move(commands_.front());
+    auto command = std::move(commands_.front());
     commands_.pop_front();
-    return true;
+    return command;
 }
 
-// Resolves one stage's observers for a path. Copied out under the lock, so
-// observers run without holding it. The observers covering one path are all
+// Adds one stage's observers for a path to `calls`. Copied out under the lock,
+// so observers run without holding it. The observers covering one path are all
 // prefixes of it, so the length of an observer's path is its depth, and sorting
 // by it runs ancestors first. Observers of equal depth share a path, and their
 // declarations order them.
-std::vector<observer_call> instance::state::matching(const std::string& path, phalanx_stage stage) {
-    std::vector<covering> found;
+void instance::state::match(const std::string& path, phalanx_stage stage,
+                            std::vector<observer_call>& calls) {
+    std::vector<covering> found(0);
     {
         const std::scoped_lock lock{mutex_};
         for (const auto& candidate : observers_) {
@@ -549,7 +568,6 @@ std::vector<observer_call> instance::state::matching(const std::string& path, ph
         }
     }
     std::ranges::stable_sort(found, {}, &covering::depth);
-    std::vector<observer_call> calls;
     calls.reserve(found.size());
     for (auto group = found.begin(); group != found.end();) {
         const auto depth = group->depth;
@@ -558,29 +576,46 @@ std::vector<observer_call> instance::state::matching(const std::string& path, ph
         append_in_declared_order({group, end}, calls);
         group = end;
     }
-    return calls;
 }
 
-void instance::state::run_stage(const std::string& path, phalanx_stage stage,
+// False when there is no memory to work out the stage's observers, in which
+// case none of them has run.
+bool instance::state::run_stage(const std::string& path, phalanx_stage stage,
                                 const phalanx_command_surface& command) {
-    for (const auto& found : matching(path, stage)) {
-        found.run(&command, found.user_data);
+    try {
+        std::vector<observer_call> calls(0);
+        match(path, stage, calls);
+        run_all(calls, command);
+        return true;
+    } catch (const std::bad_alloc&) {
+        return false;
+        // GCOVR_EXCL_START: needs more observers than a std::vector can hold
+    } catch (const std::length_error&) {
+        return false;
     }
+    // GCOVR_EXCL_STOP
 }
 
 // Each stage resolves its observers as it starts, so an observer registered
-// mid-command can take part only in a later stage. The command stays in this
-// worker's hands until its last stage ends, which keeps every observer's view
-// of the payload valid during its call.
-void instance::state::work() {
-    queued_command command;
-    while (next(command)) {
-        const phalanx_payload payload{command.payload.data(), command.payload.size(),
-                                      command.format.c_str()};
-        const phalanx_command_surface surface{&payload};
-        for (const auto stage : stage_order) {
-            run_stage(command.path, stage, surface);
+// mid-command can take part only in a later stage. A stage whose observers
+// cannot be worked out for lack of memory ends the command: running a later
+// stage could let Handle run without its Gate.
+void instance::state::process(const queued_command& command) {
+    const phalanx_payload payload{command.payload.data(), command.payload.size(),
+                                  command.format.c_str()};
+    const phalanx_command_surface surface{&payload};
+    for (const auto stage : stage_order) {
+        if (!run_stage(command.path, stage, surface)) {
+            return;
         }
+    }
+}
+
+// The command stays in this worker's hands until it is processed, which keeps
+// every observer's view of the payload valid during its call.
+void instance::state::work() {
+    while (const auto command = next()) {
+        process(*command);
     }
 }
 

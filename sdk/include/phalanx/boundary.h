@@ -21,8 +21,9 @@ extern "C" {
  * A module declares the boundary version it was built against, and the
  * framework refuses every version but its own. Raised on every change to this
  * surface that a module built against the older header could notice: a field
- * added, removed, reordered or retyped, a function signature changed, or an
- * enumerator's value or meaning changed. Pre-release included. See
+ * added, removed, reordered or retyped, a function signature changed, an
+ * enumerator's value or meaning changed, or #PHALANX_FORMAT_LIMIT changed.
+ * Pre-release included. See
  * docs/adr/0003-every-change-to-the-c-surface-raises-the-boundary-version.md.
  *
  * Never changes, in any version, so that the framework can always read the
@@ -81,6 +82,17 @@ typedef enum phalanx_stage {
 } phalanx_stage;
 
 /**
+ * @brief The most bytes a payload's format tag may hold, without its
+ * terminating '\0'.
+ *
+ * A tag names a format, so it is short: 255 bytes fit the longest media type
+ * without parameters, 127 for its type, 127 for its subtype and the '/'
+ * between them (RFC 6838, section 4.2). The same for every instance. Changing
+ * it raises #PHALANX_BOUNDARY_VERSION.
+ */
+#define PHALANX_FORMAT_LIMIT 255
+
+/**
  * @brief A payload: the data a command carries, with the format tag its
  * submitter set. The framework conveys both without interpreting either.
  *
@@ -97,7 +109,8 @@ typedef struct phalanx_payload {
     size_t size;
     /**
      * @brief The payload's format, such as "application/json". When
-     * submitting, null or "" for none. As the framework hands it to an
+     * submitting, null or "" for none, and at most #PHALANX_FORMAT_LIMIT bytes
+     * without the terminating '\0'. As the framework hands it to an
      * observer, never null, and "" when the submitter set none.
      */
     const char* format;
@@ -145,7 +158,9 @@ typedef struct phalanx_command_surface {
  * to any path below it.
  *
  * It runs on the instance's worker thread, not on the thread that submitted
- * the command.
+ * the command. It must not let a C++ exception out, its own std::bad_alloc
+ * included: that ends the process. When memory runs out, the framework may
+ * skip it; see phalanx_module_surface::submit.
  *
  * @param command The command surface for the command being processed.
  * @param user_data The value the module declared with the observer.
@@ -239,7 +254,8 @@ typedef enum phalanx_submit_result {
     PHALANX_SUBMIT_ACCEPTED, /**< @brief Queued for processing. */
     PHALANX_SUBMIT_REFUSED,  /**< @brief Not queued, for example because the instance stopped,
                                 the module handle is null, the payload is over the instance's
-                                size limit or memory ran out. */
+                                size limit, its format is over #PHALANX_FORMAT_LIMIT or memory
+                                ran out. */
 } phalanx_submit_result;
 
 /**
@@ -260,8 +276,9 @@ typedef enum phalanx_register_result {
  *
  * Its functions never throw, so no C++ exception ever reaches the module. A
  * call the framework cannot complete for lack of memory is refused, and leaves
- * nothing registered or queued. Changing it, a function's signature included,
- * raises #PHALANX_BOUNDARY_VERSION.
+ * nothing registered or queued. For memory that runs out after a command is
+ * accepted, see phalanx_module_surface::submit. Changing it, a function's
+ * signature included, raises #PHALANX_BOUNDARY_VERSION.
  */
 typedef struct phalanx_module_surface {
     /**
@@ -295,16 +312,25 @@ typedef struct phalanx_module_surface {
      * caller still owns them. The copy is made while the instance's queue is
      * locked, so a call may wait briefly while another module's command is
      * copied.
+     *
+     * An accepted command may still not be processed in full. When the
+     * framework has no memory to work out which observers run in one of its
+     * stages, it skips the rest of the command: no observer runs in that stage
+     * or a later one, Conclude included. Stages that already ran are not
+     * undone, nothing reports the skip, and the instance goes on with the next
+     * command.
      * @param module This surface's own phalanx_module_surface::module handle. Refused if null; any
      * value other than this surface's own handle is undefined behaviour.
      * @param command The command. Refused if null, or if its path is not
      * valid; see phalanx_command_decl::path.
      * @param payload The command's payload, or null for an empty payload with
-     * no format. Refused if its data is null and its size is not 0, or if it
-     * is over the instance's size limit: its size plus the length of its
-     * format, without the terminating '\0', may not exceed the limit the host
-     * set when it created the instance. The size is checked before any byte is
-     * read, and the format is read at most one byte past the limit.
+     * no format. Refused if its data is null and its size is not 0, if its
+     * format is longer than #PHALANX_FORMAT_LIMIT bytes, or if it is over the
+     * instance's size limit: its size plus the length of its format may not
+     * exceed the limit the host set when it created the instance. So the
+     * format counts toward both limits, each time without its terminating
+     * '\0'. The size is checked before any byte is read, and the format is
+     * read at most one byte past whichever limit it reaches first.
      * @return Whether the command was accepted.
      */
     phalanx_submit_result (*submit)(void* module, const phalanx_command_decl* command,

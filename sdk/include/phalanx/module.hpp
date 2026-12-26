@@ -80,16 +80,19 @@ class module_surface {
      * @brief Submits a command. Never waits for it to be processed.
      *
      * The framework copies the path, payload and format before returning. It
-     * may wait briefly while another module's command is copied.
+     * may wait briefly while another module's command is copied. When memory
+     * runs out later, an accepted command may be cut short between stages; see
+     * phalanx_module_surface::submit.
      * @param path The command's path, such as "/a". Refused if not valid; see
      * phalanx_command_decl::path. Also refused, never thrown, when the
      * framework runs out of memory.
      * @param payload The command's payload; empty by default. Refused if its
      * bytes and the format's length together are over the instance's size
      * limit; see phalanx_module_surface::submit. The size is checked before
-     * any byte is read, and the format is read at most one byte past the limit.
+     * any byte is read.
      * @param format The payload's format, such as "application/json", or null
-     * or "" for none.
+     * or "" for none. Refused if longer than #PHALANX_FORMAT_LIMIT bytes, and
+     * read at most one byte past whichever limit it reaches first.
      * @return Whether the command was accepted.
      */
     [[nodiscard]] submit_result submit(const char* path, std::span<const std::byte> payload = {},

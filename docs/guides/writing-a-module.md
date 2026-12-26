@@ -45,6 +45,8 @@ if (surface.submit("/chat/say", std::as_bytes(std::span{text}), "application/jso
 
 `submit` and `observe` are `[[nodiscard]]`, so the compiler warns about a call that ignores the answer: a refused command is never queued, and a refused observer never runs. Neither ever throws: when the framework runs out of memory, the call is refused.
 
+An accepted command can still be cut short. If memory runs out when the framework works out which observers run in one of the command's stages, it skips the rest of the command and goes on with the next one. No observer runs in that stage or a later one, so a command whose Gate observers cannot be worked out never reaches Handle, and one that has been through Handle may never reach Conclude, where logging and audit happen. Stages that already ran are not undone, and for now nothing reports the skip.
+
 An observer reads them through the command surface it is handed. The view is read-only and valid only during the observer's call, and the framework owns the memory, so copy anything you need to keep:
 
 ```cpp
@@ -60,7 +62,9 @@ A C module fills a `phalanx_command_decl` and a `phalanx_payload` and passes bot
 
 `submit` refuses a command whose path is malformed. A path starts with `/` and names each level below it with letters, digits, `-`, `.`, `_` or `~`, so `/chat/say` is accepted but `chat`, `/chat/` and `/chat say` are refused; `phalanx_command_decl::path` in `boundary.h` has the full rule.
 
-`submit` also refuses a payload over its instance's size limit. The limit counts the payload's bytes and its format tag together, and a payload exactly at the limit is accepted. The framework checks the size before it reads any byte, and reads the format tag at most one byte past the limit. The host sets it when it creates the instance, in `phalanx::instance_options::payload_limit`; it is `phalanx::default_payload_limit`, 20 MiB, unless the host sets another. Pass larger data by reference instead.
+`submit` also refuses a payload over its instance's size limit. The limit counts the payload's bytes and its format tag together, and a payload exactly at the limit is accepted. The framework checks the size before it reads any byte, and reads the format tag at most one byte past whichever limit the tag reaches first. The host sets the payload limit when it creates the instance, in `phalanx::instance_options::payload_limit`; it is `phalanx::default_payload_limit`, 20 MiB, unless the host sets another. Pass larger data by reference instead.
+
+The format tag also has a bound of its own: `submit` refuses a tag longer than `PHALANX_FORMAT_LIMIT`, 255 bytes, without its terminating `'\0'`. The bound is the same for every instance and applies as well as the payload limit, toward which the tag still counts. It fits any media type without parameters, such as `application/json`.
 
 ## Declaring an observer
 
@@ -68,7 +72,7 @@ A module declares an observer by filling a `phalanx_observer_decl` and passing i
 
 - `path`: the path the observer applies to, valid by the same rule as a command's path. The observer also applies to every path below it, so `/chat` covers `/chat/say` but not `/chatroom`, and `/` covers every path.
 - `stage`: the stage the observer runs in: `PHALANX_STAGE_GATE`, `PHALANX_STAGE_PREPARE`, `PHALANX_STAGE_HANDLE` or `PHALANX_STAGE_CONCLUDE`.
-- `run`: the function to run. It runs on the instance's worker thread, not on the thread that submitted the command.
+- `run`: the function to run. It runs on the instance's worker thread, not on the thread that submitted the command. It must not let a C++ exception out, not even `std::bad_alloc` when it runs out of memory itself: for now that ends the process.
 - `user_data`: passed back unchanged to `run`. What it points to must outlive the instance.
 - `observer_name`: the observer's name, or null or `""` for none. It follows the same rule as a module name, so it never contains `:`. Several observers of one module may share a name; a declaration that names it then applies to all of them.
 - `run_before` and `run_after`: the observer this one runs before or after, or null or `""` for none. A bare name, such as `store`, means observers of the same module with that name; a fully qualified name, `provider:module:observer` such as `Phalanx:module-manager:check`, means observers of that module. Anything else, such as `module-manager:check`, is refused. A declaration applies only to observers on the same path in the same stage, and naming no such observer has no effect.

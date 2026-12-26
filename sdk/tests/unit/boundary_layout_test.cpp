@@ -29,6 +29,9 @@ static_assert(std::is_same_v<decltype(phalanx_module_info::boundary_version), st
 static_assert(PHALANX_BOUNDARY_VERSION == 3,
               "The pins below describe boundary version 3: redo them for the new version");
 
+// Compiled into modules, so changing it raises the version too.
+static_assert(PHALANX_FORMAT_LIMIT == 255);
+
 namespace {
 
 // Converts to any field type, so that brace-initialising a struct with N of

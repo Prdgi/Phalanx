@@ -1,11 +1,16 @@
 #include "../helpers/failing_allocation.hpp"
+#include "../helpers/worker_allocation.hpp"
 
 #include <phalanx/instance.hpp>
 #include <phalanx/module.hpp>
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
+#include <array>
 #include <atomic>
+#include <cstddef>
+#include <iterator>
 #include <new>
 #include <string>
 #include <vector>
@@ -208,4 +213,47 @@ TEST_CASE("a fresh instance works after an earlier one refused a failed allocati
     later.stop();
 
     REQUIRE(observed.runs == 1);
+}
+
+// Each run has an instance of its own, so this also starts, stops and restarts
+// one after every failure.
+TEST_CASE("a command whose processing fails to allocate is cut short between stages",
+          "[allocation]") {
+    // What has run when each stage in turn cannot start.
+    constexpr std::array cut_short{"", "g", "gp", "gpabxyz"};
+    std::array<int, cut_short.size()> times{};
+
+    for (std::size_t succeeding = 0;; ++succeeding) {
+        const auto run = phalanx_tests::run_on_worker({.succeeding = succeeding, .failing = 1});
+        CAPTURE(succeeding, run.order);
+        REQUIRE(run.later_runs == 1);
+        if (!run.failed) {
+            REQUIRE(run.order == phalanx_tests::full_run);
+            break;
+        }
+        // A command may also run in full: sorting its observers asks for spare
+        // memory, and does without when there is none.
+        const auto cut = static_cast<std::size_t>(
+            std::ranges::distance(cut_short.begin(), std::ranges::find(cut_short, run.order)));
+        if (cut == cut_short.size()) {
+            REQUIRE(run.order == phalanx_tests::full_run);
+        } else {
+            ++times.at(cut);
+        }
+    }
+
+    REQUIRE(std::ranges::all_of(times, [](int count) { return count > 0; }));
+    // Ordering the Handle observers takes several allocations, each of which
+    // failed once.
+    REQUIRE(times[2] > 1);
+}
+
+TEST_CASE("each command there is no memory for is skipped, and the next one runs in full",
+          "[allocation]") {
+    // Many may still be waiting when the instance stops: it gets past them too.
+    const auto run = phalanx_tests::run_on_worker({.succeeding = 0, .failing = 50, .targets = 51});
+
+    REQUIRE(run.failed);
+    REQUIRE(run.order == phalanx_tests::full_run);
+    REQUIRE(run.later_runs == 1);
 }

@@ -5,18 +5,25 @@
 #pragma once
 
 #include <cstddef>
+#include <limits>
 
 namespace phalanx_tests {
 
 /**
  * While it lives, lets the calling thread's next allocations succeed, up to a
- * count, and makes every one after them throw std::bad_alloc. Other threads,
- * such as an instance's worker, allocate as usual.
+ * count, and makes the ones after them throw std::bad_alloc: all of them, or
+ * only so many before allocations succeed again. Other threads allocate as
+ * usual, so one created on an instance's worker affects only the worker. It is
+ * created, asked and destroyed on one thread.
  */
 class failing_allocations {
   public:
     /// @param succeeding How many allocations succeed before they start to fail.
-    explicit failing_allocations(std::size_t succeeding) noexcept;
+    /// @param failing How many allocations then fail before the rest succeed;
+    /// every one of them when omitted.
+    explicit failing_allocations(
+        std::size_t succeeding,
+        std::size_t failing = std::numeric_limits<std::size_t>::max()) noexcept;
     /// Lets every allocation on the calling thread succeed again.
     ~failing_allocations();
     failing_allocations(const failing_allocations&) = delete;
