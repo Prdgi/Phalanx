@@ -23,7 +23,8 @@ extern "C" {
  * surface that a module built against the older header could notice: a field
  * added, removed, reordered or retyped, a function signature changed, an
  * enumerator's value or meaning changed, or #PHALANX_FORMAT_LIMIT changed.
- * Pre-release included. See
+ * Pre-release included. A new reason to refuse what could already be refused
+ * does not raise it. See
  * docs/adr/0003-every-change-to-the-c-surface-raises-the-boundary-version.md.
  *
  * Never changes, in any version, so that the framework can always read the
