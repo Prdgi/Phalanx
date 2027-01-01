@@ -1,39 +1,51 @@
 # Phalanx
 
-A C++20 middleware framework that routes commands to observers. All functionality beyond routing is provided by modules plugged into it.
+A C++20 middleware framework that routes commands to observers and events to listeners. All functionality beyond routing is provided by modules plugged into it.
 
 ## Language
 
 **Command**:
 A path, a payload and metadata, passed into the framework, which routes it to the observers that handle it.
-_Avoid_: Request, message, event
+_Avoid_: Request, message
+
+**Event**:
+A path and a payload saying that something just happened, sent by a module or the framework and routed to the listeners on its path. Nothing tells its sender whether a listener received it, and it may be dropped, so whatever must be acted on is a command instead.
+_Avoid_: Notification, signal, message
 
 **Path**:
-The address of a command, such as `/chat/say`, which decides which observers it reaches. It starts with `/` and names each level below it with letters, digits, `-`, `.`, `_` or `~`, so `/` and `/chat/say` are paths but `chat` and `/chat/` are not. The framework refuses a command or observer whose path is malformed.
+The address of a command, such as `/chat/say`, or of an event, such as `@chat/said`, which decides which observers or listeners it reaches, whatever its case. A command's starts with `/` and an event's with `@`, and each names its levels with letters, digits, `-`, `.`, `_` or `~`, so `/`, `/chat/say` and `@chat` are paths but `chat` and `/chat/` are not. The framework refuses anything whose path is malformed.
 _Avoid_: Route, topic, name
 
+**Owned path**:
+A path whose first level is `_` and a provider's name, such as `/_acme/history`, and which belongs to that provider, or to one of its modules when the next level is `_` and that module's name, as in `/_acme/_chat/say`. Only the provider or module it belongs to may observe it, if it is a command's path, or send on it, if it is an event's.
+_Avoid_: Protected path, reserved path, private path
+
 **Payload**:
-The data a command carries, with the format tag its submitter set, which the framework conveys without interpreting either. An instance refuses a payload whose data and format tag together are over the size limit its host set, or whose format tag alone is over 255 bytes.
+The data a command or event carries, with the format tag its submitter or sender set, which the framework conveys without interpreting either. An instance refuses a payload whose data and format tag together are over the size limit its host set, which is far lower for events, or whose format tag alone is over 255 bytes.
 _Avoid_: Body, arguments, message
 
 **Observer**:
 A handler that a module registers with the framework to handle a command. It may have a name, which other observers use to run before or after it; several observers of one module may share a name.
-_Avoid_: Handler, listener, service
+_Avoid_: Handler, service
+
+**Listener**:
+A function that a module registers with the framework to receive events. It receives them in order, one call at a time, from a queue of its own, and events that find that queue full are dropped for that listener alone. A call may bring several events at once, up to the number the listener declares.
+_Avoid_: Handler, subscriber, callback
 
 **Qualified name**:
 An observer's name with its module's provider and name in front, as `provider:module:observer`, such as `Phalanx:module-manager:check`, by which observers of other modules run before or after it. Like the name it qualifies, it stands for every observer of that module with that name, so it does not single out one observer.
 _Avoid_: Full name, FQN, address
 
 **Follow-on command**:
-A command an observer attaches to the original command it is processing, queued once after the original's stages finish, so that a reply or result is routed on as a new command. It inherits the original's metadata, records the original's id, and carries a read-only copy of the original's context. A fixed depth limit stops runaway chains.
+A command attached to another, the original, and queued once after the original's stages finish, so that a reply or result is routed on as a new command. An observer attaches one to the command it is processing, a submitter to the command it submits, and whoever attaches it chooses its path. It inherits the original's metadata, records the original's id, and carries a read-only copy of the original's context. A fixed depth limit stops runaway chains.
 _Avoid_: Callback, response, reply
 
 **Module**:
-A unit of functionality that provides one or more observers, and may pass commands into the framework. It has a provider and a name, which together are unique within its instance, and a version, and the framework calls its hooks when it starts, stops and reloads. Stopping waits for its running observers to finish and keeps the state it saves; reloading replaces it with a new version that gets that state back, so two versions never run at once.
+A unit of functionality that provides observers, listeners or both, and may pass commands and events into the framework. It has a provider and a name, which together are unique within its instance, whatever their case, and a version, and the framework calls its hooks when it starts, stops and reloads. Stopping waits for its running observers and listeners to finish and keeps the state it saves; reloading replaces it with a new version that gets that state back, so two versions never run at once.
 _Avoid_: Plugin, component, extension, adaptor
 
 **Provider**:
-Who supplies a module, such as `Phalanx` for the modules that ship with the framework. A module names its provider when it connects, and is known by its provider and name together, so two providers may each have a module of the same name. A provider name, like a module or observer name, is made of letters, digits, `-`, `.`, `_` or `~`, and never contains `:`.
+Who supplies a module, such as `Phalanx` for the modules that ship with the framework. A module names its provider when it connects, and is known by its provider and name together, so two providers may each have a module of the same name. A provider name, like a module or observer name, is made of letters, digits, `-`, `.`, `_` or `~`, and never contains `:`. Names that differ only in case are the same name.
 _Avoid_: Vendor, publisher, author, owner
 
 **Boundary version**:
@@ -81,8 +93,8 @@ Whatever creates an instance, whether an executable, an embedding application or
 _Avoid_: Launcher, runtime, main
 
 **Diagnostic**:
-A command the framework submits itself under a reserved path prefix to report something it observed, such as a failure mark or a refused submission, so that ordinary observers can handle it.
-_Avoid_: Event, alert, log entry
+Information the framework gives about itself on request, such as how many events were dropped, asked for by a command to a path under `/_phalanx/_framework`. What the framework reports as it happens, such as a failure mark or a refused submission, is an event on a path under `@_phalanx/_framework` instead.
+_Avoid_: Alert, log entry, status
 
 **Startup description**:
 The text a host passes as the payload of the one start command it submits to its first instance, saying which modules to start, so that the framework never reads a file itself.
