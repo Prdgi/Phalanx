@@ -10,11 +10,13 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <latch>
 #include <limits>
 #include <memory>
 #include <semaphore>
+#include <set>
 #include <span>
 #include <string>
 #include <thread>
@@ -87,13 +89,15 @@ struct recorder {
     }
 };
 
-// Keeps a copy of the payload and format each observer reads, in the order
-// they ran, since the view an observer gets lasts only for its call.
+// Keeps a copy of the payload, format, id and submitter each observer reads, in
+// the order they ran, since the view an observer gets lasts only for its call.
 struct reader {
     struct read {
         std::vector<std::byte> payload{};
         std::string format{};
         bool payload_non_null = false;
+        std::uint64_t id = 0;
+        std::string submitter{};
     };
 
     std::vector<read> reads;
@@ -103,7 +107,9 @@ struct reader {
         const auto bytes = surface.payload();
         static_cast<reader*>(self)->reads.push_back({{bytes.begin(), bytes.end()},
                                                      std::string{surface.format()},
-                                                     command->payload->data != nullptr});
+                                                     command->payload->data != nullptr,
+                                                     surface.id(),
+                                                     std::string{surface.submitter()}});
     }
 
     phalanx_observer_decl on(const char* path, phalanx_stage stage = PHALANX_STAGE_HANDLE) {
@@ -850,6 +856,218 @@ TEST_CASE("each command's observers read that command's own payload", "[instance
     REQUIRE(observed.reads[0].format == "text/plain");
     REQUIRE(observed.reads[1].payload == bytes_of("second"));
     REQUIRE(observed.reads[1].format == "application/json");
+}
+
+TEST_CASE("one module's commands have different ids, none of them 0", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto surface = connect(instance);
+    require_registered(surface, observed.on("/a"));
+
+    for (int sent = 0; sent < 3; ++sent) {
+        REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    }
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 3);
+    std::set<std::uint64_t> ids;
+    for (const auto& read : observed.reads) {
+        REQUIRE(read.id != 0);
+        REQUIRE(read.submitter == "example:example");
+        ids.insert(read.id);
+    }
+    REQUIRE(ids.size() == 3);
+}
+
+TEST_CASE("commands submitted from several threads at once all have different ids", "[instance]") {
+    constexpr int per_module = 200;
+    const std::array<const char*, 4> names{"one", "two", "three", "four"};
+    phalanx::instance instance;
+    reader observed;
+    require_registered(connect(instance), observed.on("/a"));
+    std::atomic<int> accepted{0};
+    std::latch start{static_cast<std::ptrdiff_t>(names.size())};
+
+    std::vector<std::jthread> threads;
+    for (const char* const name : names) {
+        threads.emplace_back([&accepted, &start, surface = connect(instance, name)] {
+            start.arrive_and_wait();
+            for (int sent = 0; sent < per_module; ++sent) {
+                accepted += surface.submit("/a") == phalanx::submit_result::accepted ? 1 : 0;
+            }
+        });
+    }
+    threads.clear(); // Joins them.
+    instance.stop();
+
+    REQUIRE(accepted == per_module * 4);
+    std::set<std::uint64_t> ids;
+    std::multiset<std::string> submitters;
+    for (const auto& read : observed.reads) {
+        ids.insert(read.id);
+        submitters.insert(read.submitter);
+    }
+    REQUIRE(ids.size() == per_module * 4);
+    for (const char* const submitter :
+         {"example:one", "example:two", "example:three", "example:four"}) {
+        CAPTURE(submitter);
+        REQUIRE(submitters.count(submitter) == per_module);
+    }
+}
+
+TEST_CASE("every observer of a command, in every stage, reads the same id and submitter",
+          "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto surface = connect(instance, "submitter");
+    const auto other = connect(instance, "observer");
+    require_registered(other, observed.on("/a", PHALANX_STAGE_GATE));
+    require_registered(other, observed.on("/a", PHALANX_STAGE_PREPARE));
+    require_registered(other, observed.on("/", PHALANX_STAGE_HANDLE));
+    require_registered(other, observed.on("/a", PHALANX_STAGE_CONCLUDE));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 4);
+    for (const auto& read : observed.reads) {
+        REQUIRE(read.id == observed.reads[0].id);
+        REQUIRE(read.submitter == "example:submitter");
+    }
+}
+
+TEST_CASE("submitters with one name are told apart by their provider", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    require_registered(connect(instance, "observer"), observed.on("/a"));
+    const auto first = instance.connect(phalanx::make_module_info("acme", "chat", "1.0.0"));
+    const auto second = instance.connect(phalanx::make_module_info("other", "chat", "1.0.0"));
+    REQUIRE(first.surface != nullptr);
+    REQUIRE(second.surface != nullptr);
+
+    REQUIRE(phalanx::module_surface{*first.surface}.submit("/a") ==
+            phalanx::submit_result::accepted);
+    REQUIRE(phalanx::module_surface{*second.surface}.submit("/a") ==
+            phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 2);
+    REQUIRE(observed.reads[0].submitter == "acme:chat");
+    REQUIRE(observed.reads[1].submitter == "other:chat");
+}
+
+TEST_CASE("a submitter reads in lowercase, its other characters unchanged", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto connection =
+        instance.connect(phalanx::make_module_info("AZaz-09", "Module.Manager_~", "1.0.0"));
+    REQUIRE(connection.surface != nullptr);
+    const phalanx::module_surface surface{*connection.surface};
+    require_registered(surface, observed.on("/a"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].submitter == "azaz-09:module.manager_~");
+}
+
+namespace {
+
+// Submits a command to /answer from inside its observer, through its own module
+// surface, and says when it has.
+struct answering {
+    phalanx::module_surface surface;
+    std::atomic<bool> accepted{false};
+    std::binary_semaphore answered{0};
+
+    static void answer(const phalanx_command_surface* /*command*/, void* self) {
+        auto& module = *static_cast<answering*>(self);
+        module.accepted = module.surface.submit("/answer") == phalanx::submit_result::accepted;
+        module.answered.release();
+    }
+};
+
+} // namespace
+
+TEST_CASE("a command an observer submits has its own id and names the observer's module",
+          "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto asking = connect(instance, "asking");
+    answering module{connect(instance, "answering")};
+    require_registered(asking, observed.on("/"));
+    require_registered(module.surface, {"/ask", PHALANX_STAGE_HANDLE, &answering::answer, &module,
+                                        nullptr, nullptr, nullptr});
+
+    REQUIRE(asking.submit("/ask") == phalanx::submit_result::accepted);
+    // A stopped instance refuses commands, so the observer submits first.
+    module.answered.acquire();
+    instance.stop();
+
+    REQUIRE(module.accepted);
+    REQUIRE(observed.reads.size() == 2);
+    REQUIRE(observed.reads[0].submitter == "example:asking");
+    REQUIRE(observed.reads[1].submitter == "example:answering");
+    REQUIRE(observed.reads[1].id != 0);
+    REQUIRE(observed.reads[1].id != observed.reads[0].id);
+}
+
+TEST_CASE("refused commands leave the metadata of accepted ones right", "[instance]") {
+    phalanx::instance instance{phalanx::instance_options{.payload_limit = 300}};
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+    const phalanx_command_decl command{"/a"};
+    const phalanx_command_decl malformed{"/a/"};
+    const std::string bytes(301, 'x');
+    const std::string long_tag(PHALANX_FORMAT_LIMIT + 1, 't');
+    const phalanx_payload empty{nullptr, 0, nullptr};
+    const phalanx_payload no_data{nullptr, 1, nullptr};
+    const phalanx_payload oversized{bytes.data(), bytes.size(), nullptr};
+    const phalanx_payload long_tagged{"", 0, long_tag.c_str()};
+    const auto submit = [&](const phalanx_command_decl* sent, const phalanx_payload* payload) {
+        return c_surface.submit(c_surface.module, sent, payload);
+    };
+
+    REQUIRE(submit(&command, &empty) == PHALANX_SUBMIT_ACCEPTED);
+    REQUIRE(submit(nullptr, nullptr) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit(&malformed, nullptr) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit(&command, &no_data) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit(&command, &oversized) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit(&command, &long_tagged) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit(&command, &empty) == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 2);
+    REQUIRE(observed.reads[0].id != 0);
+    REQUIRE(observed.reads[1].id != 0);
+    REQUIRE(observed.reads[0].id != observed.reads[1].id);
+    REQUIRE(observed.reads[0].submitter == "example:c-module");
+    REQUIRE(observed.reads[1].submitter == "example:c-module");
+}
+
+TEST_CASE("the submitter outlives the strings its module declared", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    // Longer than any short-string buffer, so that reading them once freed is
+    // a use after free, which the address sanitizer catches.
+    auto provider = std::make_unique<std::string>("a-provider-longer-than-a-short-string-buffer");
+    auto name = std::make_unique<std::string>("a-module-name-longer-than-a-short-string-buffer");
+    const auto connection =
+        instance.connect(phalanx::make_module_info(provider->c_str(), name->c_str(), "1.0.0"));
+    REQUIRE(connection.surface != nullptr);
+    provider.reset();
+    name.reset();
+    const phalanx::module_surface surface{*connection.surface};
+    require_registered(surface, observed.on("/a"));
+
+    REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].submitter == "a-provider-longer-than-a-short-string-buffer:"
+                                           "a-module-name-longer-than-a-short-string-buffer");
 }
 
 TEST_CASE("a null payload at the C surface is an empty payload with no format", "[instance]") {
