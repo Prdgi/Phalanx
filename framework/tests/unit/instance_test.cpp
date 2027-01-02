@@ -108,8 +108,8 @@ struct reader {
         static_cast<reader*>(self)->reads.push_back({{bytes.begin(), bytes.end()},
                                                      std::string{surface.format()},
                                                      command->payload->data != nullptr,
-                                                     surface.id(),
-                                                     std::string{surface.submitter()}});
+                                                     command->metadata->id,
+                                                     std::string{command->metadata->submitter}});
     }
 
     phalanx_observer_decl on(const char* path, phalanx_stage stage = PHALANX_STAGE_HANDLE) {
@@ -879,9 +879,11 @@ TEST_CASE("one module's commands have different ids, none of them 0", "[instance
     REQUIRE(ids.size() == 3);
 }
 
-TEST_CASE("commands submitted from several threads at once all have different ids", "[instance]") {
+TEST_CASE("commands submitted from several threads at once each have their own id and submitter",
+          "[instance]") {
     constexpr int per_module = 200;
     const std::array<const char*, 4> names{"one", "two", "three", "four"};
+    constexpr std::string_view prefix{"example:"};
     phalanx::instance instance;
     reader observed;
     require_registered(connect(instance), observed.on("/a"));
@@ -890,10 +892,12 @@ TEST_CASE("commands submitted from several threads at once all have different id
 
     std::vector<std::jthread> threads;
     for (const char* const name : names) {
-        threads.emplace_back([&accepted, &start, surface = connect(instance, name)] {
+        threads.emplace_back([&accepted, &start, name, surface = connect(instance, name)] {
+            const auto sender = bytes_of(name);
             start.arrive_and_wait();
             for (int sent = 0; sent < per_module; ++sent) {
-                accepted += surface.submit("/a") == phalanx::submit_result::accepted ? 1 : 0;
+                accepted +=
+                    surface.submit("/a", sender) == phalanx::submit_result::accepted ? 1 : 0;
             }
         });
     }
@@ -906,6 +910,8 @@ TEST_CASE("commands submitted from several threads at once all have different id
     for (const auto& read : observed.reads) {
         ids.insert(read.id);
         submitters.insert(read.submitter);
+        // Each command carries its sender's name, so a swapped submitter shows.
+        REQUIRE(std::ranges::equal(bytes_of(read.submitter.substr(prefix.size())), read.payload));
     }
     REQUIRE(ids.size() == per_module * 4);
     for (const char* const submitter :

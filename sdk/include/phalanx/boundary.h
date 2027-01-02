@@ -173,6 +173,9 @@ typedef struct phalanx_metadata {
      *
      * It is the provider and name the module gave when it connected. The
      * framework does not check that the module really comes from that provider.
+     * Nor can it detect a module that passes another module's handle, which
+     * phalanx_module_surface::module forbids: the command then names that
+     * other module. So the submitter is not a security boundary.
      */
     const char* submitter;
 } phalanx_metadata;
