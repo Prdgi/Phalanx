@@ -7,6 +7,7 @@
 int phalanx_sdk_compiles_as_c(void);
 int phalanx_sdk_module_surface_works_in_c(void);
 int phalanx_sdk_command_surface_works_in_c(void);
+int phalanx_sdk_metadata_works_in_c(void);
 
 int phalanx_sdk_compiles_as_c(void) {
     phalanx_module_info info = {PHALANX_BOUNDARY_VERSION, "c-module", "0.0.1", "Example"};
@@ -52,7 +53,7 @@ int phalanx_sdk_module_surface_works_in_c(void) {
 int phalanx_sdk_command_surface_works_in_c(void) {
     static const unsigned char bytes[] = {0x00, 0xff};
     phalanx_payload payload = {bytes, sizeof bytes, "application/octet-stream"};
-    phalanx_command_surface surface = {NULL};
+    phalanx_command_surface surface = {NULL, NULL};
     const unsigned char* read;
     surface.payload = &payload;
 
@@ -60,4 +61,13 @@ int phalanx_sdk_command_surface_works_in_c(void) {
 
     return surface.payload->size == 2 && read[0] == 0x00 && read[1] == 0xff &&
            strcmp(surface.payload->format, "application/octet-stream") == 0;
+}
+
+/* A C observer reads the id and the submitter the framework stamped. */
+int phalanx_sdk_metadata_works_in_c(void) {
+    phalanx_metadata metadata = {7, "example:chat"};
+    phalanx_command_surface surface = {NULL, NULL};
+    surface.metadata = &metadata;
+
+    return surface.metadata->id == 7 && strcmp(surface.metadata->submitter, "example:chat") == 0;
 }

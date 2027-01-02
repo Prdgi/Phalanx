@@ -58,7 +58,22 @@ void on_say(const phalanx_command_surface* command, void* self) {
 }
 ```
 
-A C module fills a `phalanx_command_decl` and a `phalanx_payload` and passes both to the module surface's `submit`; a null payload means an empty one with no format.
+An observer also reads the command's metadata, which the framework stamps when it accepts the command. No path, payload or format passed to `submit` can set it:
+
+- `surface.id()` is a number no other command its instance accepts has, and never 0. Another instance, or another run, uses the same numbers again, and their order means nothing.
+- `surface.submitter()` is the module that submitted the command: its provider and name in lowercase, joined by `:`, such as `phalanx:module-manager`. A command that an observer submits names that observer's module.
+
+Compare the submitter as a whole, in lowercase, because two providers may each have a module of the same name:
+
+```cpp
+if (surface.submitter() == "mycompany:my-module") {
+    // Submitted by our own module.
+}
+```
+
+The submitter is the provider and name the module gave when it connected, and the framework does not check that the module really comes from that provider. Until names ignore case ([#98](https://github.com/Prdgi/Phalanx/issues/98)), two modules whose provider and name differ only in case can both connect, and have the same submitter. So use it to tell modules apart, not as proof against a hostile one.
+
+A C module reads the same through `command->payload` and `command->metadata`. To submit, it fills a `phalanx_command_decl` and a `phalanx_payload` and passes both to the module surface's `submit`; a null payload means an empty one with no format.
 
 `submit` refuses a command whose path is malformed. A path starts with `/` and names each level below it with letters, digits, `-`, `.`, `_` or `~`, so `/chat/say` is accepted but `chat`, `/chat/` and `/chat say` are refused; `phalanx_command_decl::path` in `boundary.h` has the full rule.
 

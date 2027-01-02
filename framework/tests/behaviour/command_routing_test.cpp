@@ -8,6 +8,7 @@
 #include <array>
 #include <atomic>
 #include <cstddef>
+#include <cstdint>
 #include <deque>
 #include <limits>
 #include <span>
@@ -102,9 +103,30 @@ struct reading_module {
     }
 };
 
-phalanx::module_surface connect(phalanx::instance& instance) {
-    const auto connection =
-        instance.connect(phalanx::make_module_info("Example", "counter", "1.0.0"));
+// A module whose Handle observer keeps the id and the submitter of each command
+// it handles.
+struct auditing_module {
+    struct stamped {
+        std::uint64_t id;
+        std::string submitter;
+    };
+
+    std::vector<stamped> commands;
+
+    static void audit(const phalanx_command_surface* command, void* self) {
+        const phalanx::command_surface surface{*command};
+        static_cast<auditing_module*>(self)->commands.push_back(
+            {surface.id(), std::string{surface.submitter()}});
+    }
+
+    void start(phalanx::module_surface surface, const char* path) {
+        REQUIRE(surface.observe({path, PHALANX_STAGE_HANDLE, &audit, this, nullptr, nullptr,
+                                 nullptr}) == phalanx::register_result::accepted);
+    }
+};
+
+phalanx::module_surface connect(phalanx::instance& instance, const char* name = "counter") {
+    const auto connection = instance.connect(phalanx::make_module_info("Example", name, "1.0.0"));
     REQUIRE(connection.result == phalanx::connect_result::accepted);
     return phalanx::module_surface{*connection.surface};
 }
@@ -308,6 +330,32 @@ SCENARIO("an observer reads the payload and its format tag unchanged") {
             }
             THEN("the observer sees the format tag") {
                 REQUIRE(module.format == "application/octet-stream");
+            }
+        }
+    }
+}
+
+SCENARIO("an observer reads a command's id and the module that submitted it") {
+    GIVEN("an instance with a module that observes /a, and two modules that submit to it") {
+        phalanx::instance instance;
+        auditing_module audit;
+        audit.start(connect(instance, "audit"), "/a");
+        const auto chat = connect(instance, "chat");
+        const auto clock = connect(instance, "clock");
+
+        WHEN("each of the two submits a command") {
+            REQUIRE(chat.submit("/a") == phalanx::submit_result::accepted);
+            REQUIRE(clock.submit("/a") == phalanx::submit_result::accepted);
+            instance.stop();
+
+            THEN("the commands carry different ids") {
+                REQUIRE(audit.commands.size() == 2);
+                REQUIRE(audit.commands[0].id != audit.commands[1].id);
+            }
+            THEN("each names the module that submitted it, by provider and name") {
+                REQUIRE(audit.commands.size() == 2);
+                REQUIRE(audit.commands[0].submitter == "example:chat");
+                REQUIRE(audit.commands[1].submitter == "example:clock");
             }
         }
     }

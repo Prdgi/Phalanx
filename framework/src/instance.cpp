@@ -5,6 +5,7 @@
 #include <array>
 #include <condition_variable>
 #include <cstddef>
+#include <cstdint>
 #include <cstring>
 #include <deque>
 #include <functional>
@@ -95,13 +96,26 @@ struct queued_command {
     // never default-constructed or moved: MSVC's debug library allocates even
     // in those noexcept constructors, where a failure could only end the
     // process.
-    queued_command(const char* submitted_path, const phalanx_payload* submitted)
-        : path{submitted_path}, payload{bytes_of(submitted)}, format{format_of(submitted)} {}
+    queued_command(std::uint64_t given_id, const char* submitted_by, const char* submitted_path,
+                   const phalanx_payload* submitted)
+        : id{given_id}, submitter{submitted_by}, path{submitted_path}, payload{bytes_of(submitted)},
+          format{format_of(submitted)} {}
+
+    std::uint64_t id;
+    // Points into the submitting module's record, which must outlive every
+    // command it queued and never change the string, so that the worker reads
+    // it without the lock.
+    const char* submitter;
 
     std::string path;
     std::string payload;
     std::string format;
 };
+
+// Only A to Z change, since valid names hold no other letters.
+constexpr char lowercase(char letter) noexcept {
+    return letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter - 'A' + 'a') : letter;
+}
 
 // Whether a path is "/" or one or more '/'-led levels, none empty, as
 // boundary.h defines. Nothing else is interpreted, so ".." and case pass as
@@ -352,17 +366,23 @@ class instance::state {
 
   private:
     // What a module's opaque handle points to, so the C entry points find
-    // their instance, and the provider and name that qualify its observers'
-    // names.
+    // their instance, the provider and name that qualify its observers' names,
+    // and the submitter stamped on its commands.
     struct module_record {
+        // The submitter is built in place, like the key in intern, and for the
+        // same reason.
         module_record(state* instance, const phalanx_module_info& info)
             : owner{instance}, surface{this, &register_observer, &submit}, provider{info.provider},
-              name{info.name} {}
+              name{info.name}, submitter{info.provider} {
+            submitter.append(1, ':').append(name);
+            std::ranges::transform(submitter, submitter.begin(), lowercase);
+        }
 
         state* owner;
         phalanx_module_surface surface;
         std::string provider;
         std::string name;
+        std::string submitter; // "provider:name" in lowercase, as observers read it.
     };
 
     bool taken(const phalanx_module_info& info) const noexcept;
@@ -375,7 +395,8 @@ class instance::state {
     void add_observer(module_record& module, const phalanx_observer_decl& declared,
                       phalanx_stage stage);
     name_id intern(const module_record& module, const char* name);
-    phalanx_submit_result enqueue(const char* path, const phalanx_payload* payload);
+    phalanx_submit_result enqueue(const module_record& submitting, const char* path,
+                                  const phalanx_payload* payload);
     std::unique_ptr<queued_command> next();
     void match(const std::string& path, phalanx_stage stage, std::vector<observer_call>& calls);
     bool run_stage(const std::string& path, phalanx_stage stage,
@@ -393,6 +414,9 @@ class instance::state {
     // declaration can name an observer of a module that connects later.
     std::map<std::string, name_id, std::less<>> names_;
     name_id next_name_ = 0;
+    // The id of the next command accepted. Starts at 1, so that 0 is never an
+    // id; 64 bits never run out in practice.
+    std::uint64_t next_id_ = 1;
     bool stopping_ = false;
     // Set before the worker starts and never changed, so submit reads it
     // from any thread without the lock. Const keeps it that way; the check
@@ -509,12 +533,13 @@ phalanx_submit_result instance::state::submit(void* module, const phalanx_comman
     if (module == nullptr || !well_formed(command, payload)) {
         return PHALANX_SUBMIT_REFUSED;
     }
-    auto& owner = *static_cast<module_record*>(module)->owner;
+    const auto& submitting = *static_cast<module_record*>(module);
+    auto& owner = *submitting.owner;
     if (!within_limits(payload, owner.payload_limit_)) {
         return PHALANX_SUBMIT_REFUSED;
     }
     try {
-        return owner.enqueue(command->path, payload);
+        return owner.enqueue(submitting, command->path, payload);
     } catch (const std::bad_alloc&) {
         return PHALANX_SUBMIT_REFUSED;
         // GCOVR_EXCL_START: needs a payload larger than a std::string can hold, which no buffer is
@@ -524,15 +549,19 @@ phalanx_submit_result instance::state::submit(void* module, const phalanx_comman
     // GCOVR_EXCL_STOP
 }
 
-// Copies the command and queues it under the lock. If any allocation fails, the
-// queue is left as it was and the exception reaches submit.
-phalanx_submit_result instance::state::enqueue(const char* path, const phalanx_payload* payload) {
+// Copies the command, stamps it and queues it under the lock, so no two commands
+// get the same id. If any allocation fails, the queue is left as it was and the
+// exception reaches submit.
+phalanx_submit_result instance::state::enqueue(const module_record& submitting, const char* path,
+                                               const phalanx_payload* payload) {
     {
         const std::scoped_lock lock{mutex_};
         if (stopping_) {
             return PHALANX_SUBMIT_REFUSED;
         }
-        commands_.push_back(std::make_unique<queued_command>(path, payload));
+        commands_.push_back(std::make_unique<queued_command>(next_id_, submitting.submitter.c_str(),
+                                                             path, payload));
+        ++next_id_;
     }
     ready_.notify_one();
     return PHALANX_SUBMIT_ACCEPTED;
@@ -603,7 +632,8 @@ bool instance::state::run_stage(const std::string& path, phalanx_stage stage,
 void instance::state::process(const queued_command& command) {
     const phalanx_payload payload{command.payload.data(), command.payload.size(),
                                   command.format.c_str()};
-    const phalanx_command_surface surface{&payload};
+    const phalanx_metadata metadata{command.id, command.submitter};
+    const phalanx_command_surface surface{&payload, &metadata};
     for (const auto stage : stage_order) {
         if (!run_stage(command.path, stage, surface)) {
             return;
@@ -612,7 +642,7 @@ void instance::state::process(const queued_command& command) {
 }
 
 // The command stays in this worker's hands until it is processed, which keeps
-// every observer's view of the payload valid during its call.
+// every observer's view of the payload and metadata valid during its call.
 void instance::state::work() {
     while (const auto command = next()) {
         process(*command);
