@@ -82,9 +82,13 @@ std::string bytes_of(const void* data, std::size_t size) {
     return {static_cast<const char*>(data), size};
 }
 
-// A submitted payload's bytes, or "" for none, built like bytes_of.
+// A submitted payload's bytes, or "" for none, built like bytes_of. Not written
+// with ?:, whose result MSVC 2022 moves.
 std::string data_of(const phalanx_payload* payload) {
-    return payload == nullptr ? std::string{""} : bytes_of(payload->data, payload->size);
+    if (payload == nullptr) {
+        return std::string{""};
+    }
+    return bytes_of(payload->data, payload->size);
 }
 
 // A submitted payload's format, or "" for none, built like bytes_of.
