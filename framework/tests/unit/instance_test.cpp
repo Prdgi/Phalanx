@@ -1047,27 +1047,24 @@ TEST_CASE("refused commands leave the metadata of accepted ones right", "[instan
     REQUIRE(observed.reads[1].submitter == "example:c-module");
 }
 
-TEST_CASE("the submitter outlives the strings its module declared", "[instance]") {
+TEST_CASE("the submitter is copied from the strings its module declared", "[instance]") {
     phalanx::instance instance;
     reader observed;
-    // Longer than any short-string buffer, so that reading them once freed is
-    // a use after free, which the address sanitizer catches.
-    auto provider = std::make_unique<std::string>("a-provider-longer-than-a-short-string-buffer");
-    auto name = std::make_unique<std::string>("a-module-name-longer-than-a-short-string-buffer");
+    std::string provider{"acme"};
+    std::string name{"chat"};
     const auto connection =
-        instance.connect(phalanx::make_module_info(provider->c_str(), name->c_str(), "1.0.0"));
+        instance.connect(phalanx::make_module_info(provider.c_str(), name.c_str(), "1.0.0"));
     REQUIRE(connection.surface != nullptr);
-    provider.reset();
-    name.reset();
     const phalanx::module_surface surface{*connection.surface};
     require_registered(surface, observed.on("/a"));
+    std::ranges::fill(provider, 'x');
+    std::ranges::fill(name, 'x');
 
     REQUIRE(surface.submit("/a") == phalanx::submit_result::accepted);
     instance.stop();
 
     REQUIRE(observed.reads.size() == 1);
-    REQUIRE(observed.reads[0].submitter == "a-provider-longer-than-a-short-string-buffer:"
-                                           "a-module-name-longer-than-a-short-string-buffer");
+    REQUIRE(observed.reads[0].submitter == "acme:chat");
 }
 
 TEST_CASE("a null payload at the C surface is an empty payload with no format", "[instance]") {
