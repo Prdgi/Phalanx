@@ -81,7 +81,7 @@ A running copy of the framework with its own set of registered modules.
 _Avoid_: Server, node, host
 
 **Metadata**:
-The entries a command carries beside its payload, some stamped by the framework (the submitting module, a unique id) and some set by the submitter (its priority request).
+The entries a command carries beside its payload, some stamped by the framework (the submitting module, an id unique within its instance) and some set by the submitter (its priority request).
 _Avoid_: Headers, envelope, attributes
 
 **Serial key**:
