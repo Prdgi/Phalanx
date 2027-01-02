@@ -21,7 +21,7 @@ A path whose first level is `_` and a provider's name, such as `/_acme/history`,
 _Avoid_: Protected path, reserved path, private path
 
 **Payload**:
-The data a command or event carries, with the format tag its submitter or sender set, which the framework conveys without interpreting either. An instance refuses a payload whose data and format tag together are over the size limit its host set, which is far lower for events, or whose format tag alone is over 255 bytes.
+The data a command or event carries, with the format tag its submitter or sender set, which the framework conveys without interpreting either. An instance refuses a command or event that is over the size limit its host set, which is far lower for events. The limit counts the payload's data and format tag together and, for a command, the names and values of its metadata entries. It also refuses a payload whose format tag alone is over 255 bytes.
 _Avoid_: Body, arguments, message
 
 **Observer**:

@@ -623,7 +623,7 @@ phalanx_submit_result instance::state::submit(void* module, const phalanx_comman
         return owner.enqueue(submitting, *command, payload);
     } catch (const std::bad_alloc&) {
         return PHALANX_SUBMIT_REFUSED;
-        // GCOVR_EXCL_START: needs a payload larger than a std::string can hold, which no buffer is
+        // GCOVR_EXCL_START: needs a payload or value over what a std::string holds, as no buffer is
     } catch (const std::length_error&) {
         return PHALANX_SUBMIT_REFUSED;
     }
