@@ -60,7 +60,9 @@ constexpr char lowercase(char letter) noexcept {
 
 /**
  * @brief Whether two metadata entry names are the same name, which they are
- * when they differ only in the case of A to Z.
+ * when they differ only in the case of A to Z. Provider, module and observer
+ * names are compared byte for byte until
+ * https://github.com/Prdgi/Phalanx/issues/98.
  *
  * @param first A name.
  * @param second Another name.
