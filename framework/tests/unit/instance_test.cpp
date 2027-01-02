@@ -1378,6 +1378,74 @@ TEST_CASE("null entries, names or data are refused unless they are empty", "[ins
     REQUIRE(observed.reads[1].entries[0].data_non_null);
 }
 
+TEST_CASE("every observer reads the entries as submitted, in the same order", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    const phalanx::module_surface surface{c_surface};
+    for (const auto stage : {PHALANX_STAGE_GATE, PHALANX_STAGE_PREPARE, PHALANX_STAGE_HANDLE,
+                             PHALANX_STAGE_CONCLUDE}) {
+        require_registered(surface, observed.on("/a", stage));
+    }
+    const std::array bytes{std::byte{0x01}, std::byte{0x00}, std::byte{0xff}};
+    const std::array entries{phalanx_metadata_entry{"zulu", bytes.data(), bytes.size()},
+                             phalanx_metadata_entry{"Caller.Name_1-~", "player", 6},
+                             phalanx_metadata_entry{"alpha", "", 0}};
+
+    REQUIRE(submit_entries(c_surface, entries) == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 4);
+    for (const auto& read : observed.reads) {
+        REQUIRE(read.entries.size() == 3);
+        REQUIRE(read.entries[0].name == "zulu");
+        REQUIRE(read.entries[0].data == std::vector<std::byte>(bytes.begin(), bytes.end()));
+        REQUIRE(read.entries[1].name == "Caller.Name_1-~");
+        REQUIRE(read.entries[1].data == bytes_of("player"));
+        REQUIRE(read.entries[2].name == "alpha");
+        REQUIRE(read.entries[2].data.empty());
+        REQUIRE(read.entries[2].data_non_null);
+    }
+}
+
+TEST_CASE("each command's observers read that command's own entries", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+
+    REQUIRE(submit_entry(c_surface, {"caller", "one", 3}) == PHALANX_SUBMIT_ACCEPTED);
+    REQUIRE(submit_entries(c_surface, {}) == PHALANX_SUBMIT_ACCEPTED);
+    REQUIRE(submit_entry(c_surface, {"caller", "two", 3}) == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 3);
+    REQUIRE(observed.reads[0].entries.size() == 1);
+    REQUIRE(observed.reads[0].entries[0].data == bytes_of("one"));
+    REQUIRE(observed.reads[1].entries.empty());
+    REQUIRE(observed.reads[2].entries.size() == 1);
+    REQUIRE(observed.reads[2].entries[0].data == bytes_of("two"));
+}
+
+TEST_CASE("entries named id and submitter leave what the framework stamps alone", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+    const std::array entries{phalanx_metadata_entry{"id", "99", 2},
+                             phalanx_metadata_entry{"submitter", "acme:other", 10}};
+
+    REQUIRE(submit_entries(c_surface, {}) == PHALANX_SUBMIT_ACCEPTED);
+    REQUIRE(submit_entries(c_surface, entries) == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 2);
+    REQUIRE(observed.reads[1].entries.size() == 2);
+    REQUIRE(observed.reads[1].submitter == "example:c-module");
+    REQUIRE(observed.reads[1].id != 0);
+    REQUIRE(observed.reads[1].id != observed.reads[0].id);
+}
+
 // The pointer is one past the only entry, so the sanitizer builds catch any
 // entry read before the count is checked.
 TEST_CASE("a count over the limit is refused before any entry is read", "[instance]") {
@@ -1613,6 +1681,39 @@ TEST_CASE("the framework copies the payload, so the submitter may free its buffe
     REQUIRE(observed.reads.size() == 1);
     REQUIRE(observed.reads[0].payload == bytes_of("original"));
     REQUIRE(observed.reads[0].format == "original");
+}
+
+TEST_CASE("the framework copies the entries, so the submitter may free them at once",
+          "[instance]") {
+    phalanx::instance instance;
+    gate held;
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    const phalanx::module_surface surface{c_surface};
+    require_registered(
+        surface, {"/hold", PHALANX_STAGE_HANDLE, &gate::wait, &held, nullptr, nullptr, nullptr});
+    require_registered(surface, observed.on("/a"));
+    REQUIRE(surface.submit("/hold") == phalanx::submit_result::accepted);
+
+    auto name = std::make_unique<std::string>("caller");
+    auto value = std::make_unique<std::string>("original");
+    auto entry = std::make_unique<phalanx_metadata_entry>(
+        phalanx_metadata_entry{name->c_str(), value->data(), value->size()});
+    // CHECK until the gate opens, as above.
+    CHECK(submit_entry(c_surface, *entry) == PHALANX_SUBMIT_ACCEPTED);
+    name->assign("change");
+    value->assign("changed!");
+    *entry = {"other", "", 0};
+    name.reset();
+    value.reset();
+    entry.reset();
+    held.open.release();
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].entries.size() == 1);
+    REQUIRE(observed.reads[0].entries[0].name == "caller");
+    REQUIRE(observed.reads[0].entries[0].data == bytes_of("original"));
 }
 
 TEST_CASE("a format of \"\" reads as no format, whatever the payload", "[instance]") {
