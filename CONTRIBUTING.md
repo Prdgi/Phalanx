@@ -40,6 +40,16 @@ handle_device_loss(); // GCOVR_EXCL_LINE: needs a device that disconnects mid-co
 
 A `_STOP` marker needs no reason, because its `_START` gives one. `scripts/check_coverage_exclusions.py` fails CI on any other marker without a reason. Do not exclude code through gcovr command-line options.
 
+## SOLID
+
+When writing C++, strictly adhere to SOLID principles using modern C++ (C++17/20/23) idioms:
+
+- **Single Responsibility (SRP):** Keep classes small and focused on one cohesive concern. Separate core business/domain logic from I/O, serialization, logging, and memory management. Prefer free functions in namespaces for stateless operations.
+- **Open/Closed (OCP):** Favor compile-time polymorphism (templates, C++20 concepts, `std::variant` + `std::visit`) over deep runtime inheritance hierarchies. Only use `virtual` interfaces when runtime dynamism is strictly required.
+- **Liskov Substitution (LSP):** Keep inheritance trees shallow. Always mark overriding methods with `override` and declare base destructors `virtual` (or `protected` non-virtual). Never throw unexpected exceptions or silently ignore preconditions in derived classes.
+- **Interface Segregation (ISP):** Design narrow, focused abstract interfaces (pure virtual classes with 1–3 methods) or C++20 `concept` constraints. Avoid monolithic "Manager" or "Context" interfaces.
+- **Dependency Inversion (DIP):** High-level modules must depend on abstractions (concepts or pure virtual interfaces), not concrete implementations. Inject dependencies via constructors using `std::unique_ptr`, `std::shared_ptr`, or non-owning references (`T&` / `std::span`). Avoid singletons and global state.
+
 ## Functions
 
 - Each function does one job.
