@@ -5,16 +5,20 @@
 
 #include <array>
 #include <cstddef>
+#include <cstdint>
 #include <string>
 #include <string_view>
 #include <type_traits>
 
 extern "C" int phalanx_sdk_command_surface_works_in_c(void);
+extern "C" int phalanx_sdk_metadata_works_in_c(void);
 
-// Observers cannot change the payload: nothing they are handed offers a way to
+// Observers cannot change the payload or the metadata: nothing they are handed offers a way to
 // write to it. These pin the types, not what a cast could do at run time.
 static_assert(std::is_same_v<phalanx_observer_fn, void (*)(const phalanx_command_surface*, void*)>);
 static_assert(std::is_same_v<decltype(phalanx_command_surface::payload), const phalanx_payload*>);
+static_assert(std::is_same_v<decltype(phalanx_command_surface::metadata), const phalanx_metadata*>);
+static_assert(std::is_same_v<decltype(phalanx_metadata::submitter), const char*>);
 static_assert(std::is_same_v<decltype(phalanx_payload::data), const void*>);
 static_assert(std::is_same_v<decltype(phalanx_payload::format), const char*>);
 static_assert(std::is_same_v<decltype(std::declval<const phalanx::command_surface&>().payload()),
@@ -25,7 +29,8 @@ static_assert(std::is_same_v<decltype(std::declval<const phalanx::command_surfac
 TEST_CASE("command_surface views the payload's bytes", "[command]") {
     const std::array bytes{std::byte{0x00}, std::byte{0xff}};
     const phalanx_payload payload{bytes.data(), bytes.size(), "application/octet-stream"};
-    const phalanx_command_surface c_surface{&payload};
+    const phalanx_metadata metadata{1, "example:chat"};
+    const phalanx_command_surface c_surface{&payload, &metadata};
 
     const auto viewed = phalanx::command_surface{c_surface}.payload();
 
@@ -35,13 +40,27 @@ TEST_CASE("command_surface views the payload's bytes", "[command]") {
 
 TEST_CASE("command_surface views the payload's format", "[command]") {
     const phalanx_payload payload{"", 0, "application/json"};
-    const phalanx_command_surface c_surface{&payload};
+    const phalanx_metadata metadata{1, "example:chat"};
+    const phalanx_command_surface c_surface{&payload, &metadata};
 
     REQUIRE(phalanx::command_surface{c_surface}.format() == "application/json");
 }
 
+TEST_CASE("command_surface views the command's id and submitter", "[command]") {
+    const phalanx_payload payload{"", 0, ""};
+    const phalanx_metadata metadata{18446744073709551615U, "example:chat"};
+    const phalanx_command_surface c_surface{&payload, &metadata};
+
+    REQUIRE(phalanx::command_surface{c_surface}.id() == 18446744073709551615U);
+    REQUIRE(phalanx::command_surface{c_surface}.submitter() == "example:chat");
+}
+
 TEST_CASE("a C observer reads the payload through the command surface", "[boundary]") {
     REQUIRE(phalanx_sdk_command_surface_works_in_c() == 1);
+}
+
+TEST_CASE("a C observer reads the id and submitter through the command surface", "[boundary]") {
+    REQUIRE(phalanx_sdk_metadata_works_in_c() == 1);
 }
 
 namespace {

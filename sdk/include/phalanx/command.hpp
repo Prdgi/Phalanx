@@ -8,6 +8,7 @@
 #include <phalanx/boundary.h>
 
 #include <cstddef>
+#include <cstdint>
 #include <span>
 #include <string_view>
 
@@ -33,6 +34,17 @@ class command_surface {
 
     /// @return The payload's format, or "" when the submitter set none.
     [[nodiscard]] std::string_view format() const noexcept { return surface_->payload->format; }
+
+    /// @return The command's id, which no other command its instance accepts
+    /// has. Never 0; see phalanx_metadata::id.
+    [[nodiscard]] std::uint64_t id() const noexcept { return surface_->metadata->id; }
+
+    /// @return The module that submitted the command, as its provider and name
+    /// in lowercase, such as "phalanx:module-manager"; see
+    /// phalanx_metadata::submitter for what it does not prove.
+    [[nodiscard]] std::string_view submitter() const noexcept {
+        return surface_->metadata->submitter;
+    }
 
   private:
     const phalanx_command_surface* surface_;

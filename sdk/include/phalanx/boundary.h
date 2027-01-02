@@ -33,7 +33,7 @@ extern "C" {
  * `phalanx_module_info_<id>(void)` returns `const phalanx_module_info*`; and
  * the framework checks the version before it reads any other field.
  */
-#define PHALANX_BOUNDARY_VERSION 3
+#define PHALANX_BOUNDARY_VERSION 4
 
 /**
  * @brief What a module declares about itself when it connects.
@@ -139,6 +139,45 @@ typedef struct phalanx_command_decl {
 } phalanx_command_decl;
 
 /**
+ * @brief A command's metadata: what the framework stamps on a command when it
+ * accepts it. The submitter has no way to set it: nothing it passes to
+ * phalanx_module_surface::submit carries an id or a submitter.
+ *
+ * Only the framework creates it: an observer receives it by pointer and never
+ * relies on its size. Fields are only ever appended, so that the struct can
+ * grow without moving the ones already here, and each change raises
+ * #PHALANX_BOUNDARY_VERSION.
+ */
+typedef struct phalanx_metadata {
+    /**
+     * @brief The command's id: never 0, and given to no other command its
+     * instance accepts.
+     *
+     * Another instance, or the same host run again, gives the same ids to
+     * other commands. Ids say nothing about the order commands were accepted
+     * or run in.
+     */
+    uint64_t id;
+    /**
+     * @brief The module that submitted the command, as its provider and name
+     * in lowercase, joined by ':', such as "phalanx:module-manager". Never
+     * null.
+     *
+     * For a command submitted through phalanx_module_surface::submit, it is
+     * the module whose handle the call was given, even when an observer
+     * submits while it handles another module's command. Compare the whole
+     * string: two providers may each have a module of the same name. Until
+     * names ignore case (https://github.com/Prdgi/Phalanx/issues/98), two
+     * modules whose provider and name differ only in case can both connect,
+     * and have the same submitter here.
+     *
+     * It is the provider and name the module gave when it connected. The
+     * framework does not check that the module really comes from that provider.
+     */
+    const char* submitter;
+} phalanx_metadata;
+
+/**
  * @brief The command surface an observer works through while it runs.
  *
  * Only the framework creates it: an observer receives it by pointer and never
@@ -152,6 +191,8 @@ typedef struct phalanx_command_decl {
 typedef struct phalanx_command_surface {
     /** @brief The command's payload, exactly as it was submitted. Never null. */
     const phalanx_payload* payload;
+    /** @brief The command's metadata, as the framework stamped it. Never null. */
+    const phalanx_metadata* metadata;
 } phalanx_command_surface;
 
 /**
@@ -313,6 +354,10 @@ typedef struct phalanx_module_surface {
      * caller still owns them. The copy is made while the instance's queue is
      * locked, so a call may wait briefly while another module's command is
      * copied.
+     *
+     * The framework stamps each command it accepts with a unique id and with
+     * the module that submitted it, which observers read as its
+     * phalanx_metadata.
      *
      * An accepted command may still not be processed in full. When the
      * framework has no memory to work out which observers run in one of its
