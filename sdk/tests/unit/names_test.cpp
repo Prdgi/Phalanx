@@ -23,3 +23,12 @@ TEST_CASE("valid_name can be checked at compile time", "[names]") {
     STATIC_REQUIRE(phalanx::valid_name("Phalanx"));
     STATIC_REQUIRE_FALSE(phalanx::valid_name("a:b"));
 }
+
+TEST_CASE("names that differ only in the case of A to Z are the same name", "[names]") {
+    STATIC_REQUIRE(phalanx::same_name("caller", "caller"));
+    STATIC_REQUIRE(phalanx::same_name("AZ-Caller.1", "az-cALLER.1"));
+    STATIC_REQUIRE_FALSE(phalanx::same_name("caller", "caller2"));
+    STATIC_REQUIRE_FALSE(phalanx::same_name("caller", "called"));
+    // '_' and 0x7f differ only in the bit that also tells 'A' from 'a'.
+    STATIC_REQUIRE_FALSE(phalanx::same_name("_", "\x7f"));
+}

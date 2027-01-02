@@ -22,9 +22,9 @@ extern "C" {
  * framework refuses every version but its own. Raised on every change to this
  * surface that a module built against the older header could notice: a field
  * added, removed, reordered or retyped, a function signature changed, an
- * enumerator's value or meaning changed, or #PHALANX_FORMAT_LIMIT changed.
- * Pre-release included. A new reason to refuse what could already be refused
- * does not raise it. See
+ * enumerator's value or meaning changed, or a published limit changed, such as
+ * #PHALANX_FORMAT_LIMIT or #PHALANX_ENTRY_COUNT_LIMIT. Pre-release included. A new reason to refuse
+ * what could already be refused does not raise it. See
  * docs/adr/0003-every-change-to-the-c-surface-raises-the-boundary-version.md.
  *
  * Never changes, in any version, so that the framework can always read the
@@ -33,7 +33,7 @@ extern "C" {
  * `phalanx_module_info_<id>(void)` returns `const phalanx_module_info*`; and
  * the framework checks the version before it reads any other field.
  */
-#define PHALANX_BOUNDARY_VERSION 4
+#define PHALANX_BOUNDARY_VERSION 5
 
 /**
  * @brief What a module declares about itself when it connects.
@@ -118,7 +118,47 @@ typedef struct phalanx_payload {
 } phalanx_payload;
 
 /**
+ * @brief The most metadata entries a submitter may set on one command.
+ *
+ * The same for every instance. Changing it raises #PHALANX_BOUNDARY_VERSION.
+ */
+#define PHALANX_ENTRY_COUNT_LIMIT 16
+
+/**
+ * @brief One metadata entry a submitter sets on a command, such as who is
+ * calling: a name that modules agree on, and a value. The framework conveys
+ * both without interpreting either.
+ *
+ * Fields are only ever appended, so that the struct can grow without moving
+ * the ones already here, and each change raises #PHALANX_BOUNDARY_VERSION.
+ */
+typedef struct phalanx_metadata_entry {
+    /**
+     * @brief The entry's name, such as "caller". Never null or "".
+     *
+     * A valid name is one or more of the unreserved characters A-Z, a-z, 0-9,
+     * '-', '.', '_' and '~'. Names that differ only in case are the same name,
+     * and no two entries of one command may share one. An observer reads the
+     * name as the submitter spelled it, so it compares names ignoring the case
+     * of A to Z.
+     */
+    const char* name;
+    /**
+     * @brief The value's bytes, with no alignment promised. When submitting,
+     * may be null only when #size is 0. As the framework hands it to an
+     * observer, never null.
+     */
+    const void* data;
+    /** @brief How many bytes #data points to. */
+    size_t size;
+} phalanx_metadata_entry;
+
+/**
  * @brief A command as a module submits it, apart from its payload.
+ *
+ * Initialise the whole struct, for example with `= {0}` in C, before setting
+ * the fields you need: a field left unset when a later version appends it
+ * holds garbage that the framework cannot detect.
  *
  * Fields are only ever appended, so that the struct can grow without moving
  * the ones already here, and each change raises #PHALANX_BOUNDARY_VERSION.
@@ -136,12 +176,28 @@ typedef struct phalanx_command_decl {
      * ".." has no special meaning.
      */
     const char* path;
+    /**
+     * @brief The metadata entries the submitter sets, #entry_count of them. May
+     * be null only when #entry_count is 0.
+     *
+     * Every observer of the command reads them, in every stage, as they were
+     * submitted and in the same order; see phalanx_metadata::entries.
+     */
+    const phalanx_metadata_entry* entries;
+    /**
+     * @brief How many entries #entries points to: at most
+     * #PHALANX_ENTRY_COUNT_LIMIT.
+     */
+    size_t entry_count;
 } phalanx_command_decl;
 
 /**
- * @brief A command's metadata: what the framework stamps on a command when it
- * accepts it. The submitter has no way to set it: nothing it passes to
- * phalanx_module_surface::submit carries an id or a submitter.
+ * @brief A command's metadata: the id and submitter the framework stamps when
+ * it accepts the command, and the entries its submitter set.
+ *
+ * The submitter has no way to set the id or the submitter: nothing it passes to
+ * phalanx_module_surface::submit carries either, and an entry named "id" or
+ * "submitter" is an entry like any other.
  *
  * Only the framework creates it: an observer receives it by pointer and never
  * relies on its size. Fields are only ever appended, so that the struct can
@@ -178,6 +234,19 @@ typedef struct phalanx_metadata {
      * other module. So the submitter is not a security boundary.
      */
     const char* submitter;
+    /**
+     * @brief The entries the submitter set, #entry_count of them, as it
+     * submitted them and in the same order. May be null when #entry_count is 0.
+     *
+     * An entry is its submitter's own claim: the framework checks its form, not
+     * whether it is true, and any module may set any entry. To rely on one, such
+     * as a caller's identity, first check that #submitter is a module trusted to
+     * make that claim. That tells cooperating modules apart; for what it does
+     * not prove against a hostile one, see #submitter.
+     */
+    const phalanx_metadata_entry* entries;
+    /** @brief How many entries #entries points to. */
+    size_t entry_count;
 } phalanx_metadata;
 
 /**
@@ -194,7 +263,8 @@ typedef struct phalanx_metadata {
 typedef struct phalanx_command_surface {
     /** @brief The command's payload, exactly as it was submitted. Never null. */
     const phalanx_payload* payload;
-    /** @brief The command's metadata, as the framework stamped it. Never null. */
+    /** @brief The command's metadata: what the framework stamped and what the
+     * submitter set. Never null. */
     const phalanx_metadata* metadata;
 } phalanx_command_surface;
 
@@ -298,9 +368,9 @@ typedef struct phalanx_observer_decl {
 typedef enum phalanx_submit_result {
     PHALANX_SUBMIT_ACCEPTED, /**< @brief Queued for processing. */
     PHALANX_SUBMIT_REFUSED,  /**< @brief Not queued, for example because the instance stopped,
-                                the module handle is null, the payload is over the instance's
-                                size limit, its format is over #PHALANX_FORMAT_LIMIT or memory
-                                ran out. */
+                                the module handle is null, the payload and entries are over the
+                                instance's size limit, the format is over #PHALANX_FORMAT_LIMIT,
+                                an entry is not valid or memory ran out. */
 } phalanx_submit_result;
 
 /**
@@ -352,15 +422,15 @@ typedef struct phalanx_module_surface {
     /**
      * @brief Submits a command. Never waits for it to be processed.
      *
-     * The framework copies the command and its payload before returning, so
-     * the caller's buffers need stay valid only during the call, and the
+     * The framework copies the command, its entries and its payload before
+     * returning, so the caller's buffers need stay valid only during the call, and the
      * caller still owns them. The copy is made while the instance's queue is
      * locked, so a call may wait briefly while another module's command is
      * copied.
      *
      * The framework stamps each command it accepts with a unique id and with
-     * the module that submitted it, which observers read as its
-     * phalanx_metadata.
+     * the module that submitted it, which observers read in its
+     * phalanx_metadata beside the entries the submitter set.
      *
      * An accepted command may still not be processed in full. When the
      * framework has no memory to work out which observers run in one of its
@@ -370,16 +440,23 @@ typedef struct phalanx_module_surface {
      * command.
      * @param module This surface's own phalanx_module_surface::module handle. Refused if null; any
      * value other than this surface's own handle is undefined behaviour.
-     * @param command The command. Refused if null, or if its path is not
-     * valid; see phalanx_command_decl::path.
+     * @param command The command. Refused if null, if its path is not valid
+     * (see phalanx_command_decl::path), if it has more than
+     * #PHALANX_ENTRY_COUNT_LIMIT entries, if its entries are null and their
+     * count is not 0, if an entry's data is null and its size is not 0, or if an
+     * entry's name is null, not valid or given twice, whatever its case (see
+     * phalanx_metadata_entry::name). The count is checked before any entry is
+     * read.
      * @param payload The command's payload, or null for an empty payload with
      * no format. Refused if its data is null and its size is not 0, if its
      * format is longer than #PHALANX_FORMAT_LIMIT bytes, or if it is over the
-     * instance's size limit: its size plus the length of its format may not
-     * exceed the limit the host set when it created the instance. So the
-     * format counts toward both limits, each time without its terminating
-     * '\0'. The size is checked before any byte is read, and the format is
-     * read at most one byte past whichever limit it reaches first.
+     * instance's size limit: its size, the length of its format, and the name
+     * and value of every entry of @p command may not together exceed the limit
+     * the host set when it created the instance, even when the payload is null.
+     * So the format counts toward both limits. Names and the format count
+     * without their terminating '\0'. Sizes are checked before any byte they
+     * count is read, the format is read at most one byte past whichever limit it
+     * reaches first, and a name at most one byte past the size limit.
      * @return Whether the command was accepted.
      */
     phalanx_submit_result (*submit)(void* module, const phalanx_command_decl* command,

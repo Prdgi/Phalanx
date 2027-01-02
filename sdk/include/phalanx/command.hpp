@@ -6,9 +6,11 @@
 #pragma once
 
 #include <phalanx/boundary.h>
+#include <phalanx/names.hpp>
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string_view>
 
@@ -44,6 +46,27 @@ class command_surface {
     /// phalanx_metadata::submitter for what it does not prove.
     [[nodiscard]] std::string_view submitter() const noexcept {
         return surface_->metadata->submitter;
+    }
+
+    /**
+     * @brief Looks up a metadata entry the submitter set.
+     *
+     * Never finds the id or the submitter, which the framework stamps; see
+     * id() and submitter().
+     * @param name The entry's name, such as "caller", in any case.
+     * @return The entry's bytes, exactly as they were submitted, or nothing when
+     * the submitter set no entry of that name. An entry is its submitter's own
+     * claim; see phalanx_metadata::entries.
+     */
+    [[nodiscard]] std::optional<std::span<const std::byte>>
+    metadata_entry(std::string_view name) const noexcept {
+        const auto& metadata = *surface_->metadata;
+        for (const auto& entry : std::span{metadata.entries, metadata.entry_count}) {
+            if (same_name(entry.name, name)) {
+                return std::span{static_cast<const std::byte*>(entry.data), entry.size};
+            }
+        }
+        return std::nullopt;
     }
 
   private:

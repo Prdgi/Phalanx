@@ -51,8 +51,14 @@ TEST_CASE("a submission that fails to allocate is refused, and no exception esca
     const auto& c_surface = connect_c(instance);
     const auto declared = observed.on("/");
     REQUIRE(c_surface.register_observer(c_surface.module, &declared) == PHALANX_REGISTER_ACCEPTED);
-    const phalanx_command_decl command{long_path};
     const std::string bytes(64, 'x');
+    // Each name and value is long enough that copying it allocates.
+    const std::array entries{
+        phalanx_metadata_entry{"caller-name-too-long-for-a-short-string-buffer", bytes.data(),
+                               bytes.size()},
+        phalanx_metadata_entry{"trace-name-too-long-for-a-short-string-buffer", bytes.data(),
+                               bytes.size()}};
+    const phalanx_command_decl command{long_path, entries.data(), entries.size()};
     const phalanx_payload payload{bytes.data(), bytes.size(), long_path};
 
     const auto sweep = phalanx_tests::sweep_allocation_failures([&] {
@@ -62,8 +68,9 @@ TEST_CASE("a submission that fails to allocate is refused, and no exception esca
 
     // Every allocation the submission makes failed once, in turn, more than
     // the first among them, and each failure was refused without queuing
-    // anything; then it was accepted.
-    REQUIRE(sweep.refused > 1);
+    // anything; then it was accepted. The path, payload, format and the two
+    // entries' names and values are seven allocations at least.
+    REQUIRE(sweep.refused >= 7);
     REQUIRE(sweep.accepted_despite_failure == 0);
     REQUIRE(sweep.accepted_in_the_end);
     REQUIRE(observed.runs == 1);
@@ -105,7 +112,7 @@ TEST_CASE("a registration that fails to allocate is refused and never runs", "[a
         return c_surface.register_observer(c_surface.module, &declared) ==
                PHALANX_REGISTER_ACCEPTED;
     });
-    const phalanx_command_decl command{long_path};
+    const phalanx_command_decl command{long_path, nullptr, 0};
     REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
     instance.stop();
 
@@ -131,7 +138,7 @@ TEST_CASE("a registration naming another module's observer that fails to allocat
         return c_surface.register_observer(c_surface.module, &declared) ==
                PHALANX_REGISTER_ACCEPTED;
     });
-    const phalanx_command_decl command{long_path};
+    const phalanx_command_decl command{long_path, nullptr, 0};
     REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
     instance.stop();
 
@@ -159,7 +166,7 @@ TEST_CASE("observers registered after a failed registration keep their declared 
         return c_surface.register_observer(c_surface.module, &declared_second) ==
                PHALANX_REGISTER_ACCEPTED;
     });
-    const phalanx_command_decl command{"/a"};
+    const phalanx_command_decl command{"/a", nullptr, 0};
     REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
     instance.stop();
 
@@ -207,7 +214,7 @@ TEST_CASE("a fresh instance works after an earlier one refused a failed allocati
     const auto& c_surface = connect_c(later);
     const auto declared = observed.on(long_path);
     REQUIRE(c_surface.register_observer(c_surface.module, &declared) == PHALANX_REGISTER_ACCEPTED);
-    const phalanx_command_decl command{long_path};
+    const phalanx_command_decl command{long_path, nullptr, 0};
 
     REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
     later.stop();

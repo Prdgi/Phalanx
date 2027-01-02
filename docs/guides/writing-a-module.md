@@ -33,7 +33,7 @@ The first argument is the module's provider: who supplies it, such as `Phalanx` 
 
 ## Submitting and reading a command
 
-A module submits a command with a path, a payload and the payload's format tag. The framework copies all three before `submit` returns, so the module may reuse or free its buffers at once:
+A module submits a command with a path, a payload, the payload's format tag and, if it needs them, metadata entries. The framework copies them all before `submit` returns, so the module may reuse or free its buffers at once:
 
 ```cpp
 const std::string text = R"({"say":"hi"})";
@@ -58,7 +58,7 @@ void on_say(const phalanx_command_surface* command, void* self) {
 }
 ```
 
-An observer also reads the command's metadata, which the framework stamps when it accepts the command. No path, payload or format passed to `submit` can set it:
+An observer also reads the command's metadata: what the framework stamps when it accepts the command, and the entries its submitter set. The framework stamps two values, and nothing passed to `submit` can set either:
 
 - `surface.id()` is a number no other command its instance accepts has, and never 0. Another instance, or another run, uses the same numbers again, and their order means nothing.
 - `surface.submitter()` is the module that submitted the command: its provider and name in lowercase, joined by `:`, such as `phalanx:module-manager`. A command that an observer submits names that observer's module.
@@ -73,11 +73,46 @@ if (surface.submitter() == "mycompany:my-module") {
 
 The submitter is the provider and name the module gave when it connected, and the framework does not check that the module really comes from that provider. Until names ignore case ([#98](https://github.com/Prdgi/Phalanx/issues/98)), two modules whose provider and name differ only in case can both connect, and have the same submitter. So use it to tell modules apart, not as proof against a hostile one.
 
-A C module reads the same through `command->payload` and `command->metadata`. To submit, it fills a `phalanx_command_decl` and a `phalanx_payload` and passes both to the module surface's `submit`; a null payload means an empty one with no format.
+A submitter sets entries of its own beside the payload, for facts about the command that modules agree on, such as who is calling. Each has a name and a value of any bytes, and every observer of the command, in every stage, reads them as they were submitted and in the same order:
+
+```cpp
+const std::string caller = "player-42";
+const std::array entries{phalanx_metadata_entry{"caller", caller.data(), caller.size()}};
+if (surface.submit("/chat/say", payload, "application/json", entries) ==
+    phalanx::submit_result::refused) {
+    // Not queued: no observer will see it.
+}
+```
+
+An observer looks one up by name. The bytes have no promised alignment and last only for the call, like the payload's:
+
+```cpp
+if (const auto caller = surface.metadata_entry("caller")) {
+    const std::string kept{reinterpret_cast<const char*>(caller->data()), caller->size()};
+}
+```
+
+- A name follows the same rule as a module name. Names that differ only in case are the same name, so `metadata_entry("caller")` finds an entry set as `Caller`, and a command that carries both is refused.
+- `submit` refuses a command with an entry that breaks these rules, with a name given twice, or with more than `PHALANX_ENTRY_COUNT_LIMIT` entries, 16.
+- An entry named `id` or `submitter` is an entry like any other. It never changes what `surface.id()` and `surface.submitter()` return, and `metadata_entry` never returns those.
+
+An entry is its submitter's own claim, and any module may set any entry. Before you rely on one, such as a caller's identity, check that `surface.submitter()` is the module you trust to make that claim. That check has the limits described above: it tells cooperating modules apart, but does not stop a hostile one.
+
+A C module reads the same through `command->payload` and `command->metadata`. To submit, it fills a `phalanx_command_decl` and a `phalanx_payload` and passes both to the module surface's `submit`; a null payload means an empty one with no format. Initialise the whole `phalanx_command_decl` before setting its fields, because a field left unset holds garbage that the framework cannot detect:
+
+```c
+const phalanx_metadata_entry entries[] = {{"caller", "player-42", 9}};
+phalanx_command_decl command = {0};
+command.path = "/chat/say";
+command.entries = entries;
+command.entry_count = 1;
+```
+
+A C observer reads `command->metadata->entries`, `entry_count` of them, and compares their names ignoring the case of `A` to `Z`.
 
 `submit` refuses a command whose path is malformed. A path starts with `/` and names each level below it with letters, digits, `-`, `.`, `_` or `~`, so `/chat/say` is accepted but `chat`, `/chat/` and `/chat say` are refused; `phalanx_command_decl::path` in `boundary.h` has the full rule.
 
-`submit` also refuses a payload over its instance's size limit. The limit counts the payload's bytes and its format tag together, and a payload exactly at the limit is accepted. The framework checks the size before it reads any byte, and reads the format tag at most one byte past whichever limit the tag reaches first. The host sets the payload limit when it creates the instance, in `phalanx::instance_options::payload_limit`; it is `phalanx::default_payload_limit`, 20 MiB, unless the host sets another. Pass larger data by reference instead.
+`submit` also refuses a command over its instance's size limit. The limit counts the payload's bytes, its format tag and the names and values of the command's entries together, and a command exactly at the limit is accepted. The framework checks each size before it reads any byte, reads the format tag at most one byte past whichever limit the tag reaches first, and reads an entry's name at most one byte past the payload limit. The host sets the payload limit when it creates the instance, in `phalanx::instance_options::payload_limit`; it is `phalanx::default_payload_limit`, 20 MiB, unless the host sets another. Pass larger data by reference instead.
 
 The format tag also has a bound of its own: `submit` refuses a tag longer than `PHALANX_FORMAT_LIMIT`, 255 bytes, without its terminating `'\0'`. The bound is the same for every instance and applies as well as the payload limit, toward which the tag still counts. It fits any media type without parameters, such as `application/json`.
 

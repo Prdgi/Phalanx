@@ -49,7 +49,7 @@ SCENARIO("a command the framework cannot allocate is refused, and the module car
                 PHALANX_REGISTER_ACCEPTED);
 
         WHEN("the module submits a command while each allocation it needs fails in turn") {
-            const phalanx_command_decl command{long_path};
+            const phalanx_command_decl command{long_path, nullptr, 0};
             const auto sweep = phalanx_tests::sweep_allocation_failures([&] {
                 return c_surface.submit(c_surface.module, &command, nullptr) ==
                        PHALANX_SUBMIT_ACCEPTED;
@@ -87,7 +87,7 @@ SCENARIO("an observer the framework cannot allocate is refused and never runs") 
             }
 
             AND_WHEN("a command for its path is submitted") {
-                const phalanx_command_decl command{long_path};
+                const phalanx_command_decl command{long_path, nullptr, 0};
                 REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) ==
                         PHALANX_SUBMIT_ACCEPTED);
                 instance.stop();

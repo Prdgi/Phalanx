@@ -19,12 +19,15 @@ inline constexpr std::size_t default_payload_limit = std::size_t{20} * 1024 * 10
 /// What a host sets when it creates an instance, fixed for the instance's life.
 struct instance_options {
     /**
-     * @brief The most bytes a submitted payload may hold, counting its data and
-     * its format tag, without the tag's terminating '\0'.
+     * @brief The most bytes a submitted command may carry, counting its
+     * payload's data and format tag and its metadata entries' names and values,
+     * without the terminating '\0' of the tag and the names.
      *
-     * A command whose payload is larger is refused when it is submitted. A
-     * payload of exactly this size is accepted, unless its format tag is over
-     * its own bound, #PHALANX_FORMAT_LIMIT, which no instance changes.
+     * A command that carries more is refused when it is submitted. One that
+     * carries exactly this much is accepted, unless its format tag is over its
+     * own bound, #PHALANX_FORMAT_LIMIT, or it has more entries than
+     * #PHALANX_ENTRY_COUNT_LIMIT, neither of which an instance changes. At 0, a
+     * command carries no payload, format or entries.
      */
     std::size_t payload_limit = default_payload_limit;
 };
