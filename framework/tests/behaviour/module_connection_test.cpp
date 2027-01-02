@@ -35,8 +35,9 @@ SCENARIO("a module built before the C surface last changed is refused") {
     // Boundary version 1 spanned several layouts, such as observer
     // declarations of four and of seven fields and two submit signatures;
     // version 2 declared a module with no provider; version 3 gave observers no
-    // metadata. None matches this surface.
-    const auto earlier = GENERATE(1, 2, 3);
+    // metadata; version 4 had no entries a submitter sets. None matches this
+    // surface.
+    const auto earlier = GENERATE(1, 2, 3, 4);
     GIVEN("a module that declares an earlier boundary version") {
         CAPTURE(earlier);
         const phalanx_module_info info{earlier, "example", "1.0.0", "Example"};

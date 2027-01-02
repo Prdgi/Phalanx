@@ -1,6 +1,7 @@
 /**
  * @file names.hpp
- * @brief The rule every provider, module and observer name follows.
+ * @brief The rule every provider, module, observer and metadata entry name
+ * follows.
  *
  * The framework and phalanx::testing::fake_framework both check names with
  * these functions, so a module the fake accepts is never refused by a real
@@ -8,6 +9,7 @@
  */
 #pragma once
 
+#include <algorithm>
 #include <string_view>
 
 namespace phalanx {
@@ -26,8 +28,8 @@ constexpr bool unreserved(char byte) noexcept {
 }
 
 /**
- * @brief Whether a provider, module or observer name is valid: one or more
- * unreserved characters (see phalanx::unreserved), so never ':' or '/'.
+ * @brief Whether a provider, module, observer or metadata entry name is valid:
+ * one or more unreserved characters (see phalanx::unreserved), so never ':' or '/'.
  *
  * @param name The name to check; null is not valid.
  * @return Whether the framework accepts @p name.
@@ -42,6 +44,30 @@ constexpr bool valid_name(const char* name) noexcept {
         }
     }
     return true;
+}
+
+/// What the SDK and the framework share, and modules do not use.
+namespace detail {
+
+/// @param letter A byte of a valid name.
+/// @return The byte in lowercase. Only A to Z change, since valid names hold no
+/// other letters.
+constexpr char lowercase(char letter) noexcept {
+    return letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter - 'A' + 'a') : letter;
+}
+
+} // namespace detail
+
+/**
+ * @brief Whether two metadata entry names are the same name, which they are
+ * when they differ only in the case of A to Z.
+ *
+ * @param first A name.
+ * @param second Another name.
+ * @return Whether one command could not carry both.
+ */
+constexpr bool same_name(std::string_view first, std::string_view second) noexcept {
+    return std::ranges::equal(first, second, {}, detail::lowercase, detail::lowercase);
 }
 
 } // namespace phalanx

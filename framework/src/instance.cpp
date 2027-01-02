@@ -73,19 +73,34 @@ struct covering {
     observer_call call;
 };
 
-// A submitted payload's bytes, or "" for none. Built straight into the
-// caller's string from a pointer, so it is never moved; see queued_command.
-std::string bytes_of(const phalanx_payload* payload) {
-    if (payload == nullptr || payload->data == nullptr) {
+// Submitted bytes, or "" for none. Built straight into the caller's string from
+// a pointer, so it is never moved; see queued_command.
+std::string bytes_of(const void* data, std::size_t size) {
+    if (data == nullptr) {
         return std::string{""};
     }
-    return {static_cast<const char*>(payload->data), payload->size};
+    return {static_cast<const char*>(data), size};
+}
+
+// A submitted payload's bytes, or "" for none, built like bytes_of.
+std::string data_of(const phalanx_payload* payload) {
+    return payload == nullptr ? std::string{""} : bytes_of(payload->data, payload->size);
 }
 
 // A submitted payload's format, or "" for none, built like bytes_of.
 std::string format_of(const phalanx_payload* payload) {
     return std::string{payload == nullptr || payload->format == nullptr ? "" : payload->format};
 }
+
+// The framework's own copy of a metadata entry. Its data, like a payload's, is
+// never null.
+struct kept_entry {
+    explicit kept_entry(const phalanx_metadata_entry& submitted)
+        : name{submitted.name}, data{bytes_of(submitted.data, submitted.size)} {}
+
+    std::string name;
+    std::string data;
+};
 
 // A command as it waits in the queue: the framework's own copy of what was
 // submitted, so the submitter's buffers need not outlive the submission. The
@@ -96,10 +111,24 @@ struct queued_command {
     // never default-constructed or moved: MSVC's debug library allocates even
     // in those noexcept constructors, where a failure could only end the
     // process.
-    queued_command(std::uint64_t given_id, const char* submitted_by, const char* submitted_path,
-                   const phalanx_payload* submitted)
-        : id{given_id}, submitter{submitted_by}, path{submitted_path}, payload{bytes_of(submitted)},
-          format{format_of(submitted)} {}
+    // The lists of entries are built from values or a size for the same reason,
+    // and a kept entry is built in place and never moved.
+    queued_command(std::uint64_t given_id, const char* submitted_by,
+                   const phalanx_command_decl& command, const phalanx_payload* submitted)
+        : id{given_id}, submitter{submitted_by}, path{command.path}, payload{data_of(submitted)},
+          format{format_of(submitted)},
+          kept(command.entries, command.entries + command.entry_count),
+          entries(command.entry_count) {
+        std::ranges::transform(kept, entries.begin(), [](const kept_entry& entry) {
+            return phalanx_metadata_entry{entry.name.c_str(), entry.data.data(), entry.data.size()};
+        });
+    }
+    // Never copied or moved: entries points into kept.
+    queued_command(const queued_command&) = delete;
+    queued_command& operator=(const queued_command&) = delete;
+    queued_command(queued_command&&) = delete;
+    queued_command& operator=(queued_command&&) = delete;
+    ~queued_command() = default;
 
     std::uint64_t id;
     // Points into the submitting module's record, which must outlive every
@@ -110,12 +139,9 @@ struct queued_command {
     std::string path;
     std::string payload;
     std::string format;
+    std::vector<kept_entry> kept;
+    std::vector<phalanx_metadata_entry> entries; // As observers read them.
 };
-
-// Only A to Z change, since valid names hold no other letters.
-constexpr char lowercase(char letter) noexcept {
-    return letter >= 'A' && letter <= 'Z' ? static_cast<char>(letter - 'A' + 'a') : letter;
-}
 
 // Whether a path is "/" or one or more '/'-led levels, none empty, as
 // boundary.h defines. Nothing else is interpreted, so ".." and case pass as
@@ -144,26 +170,74 @@ bool well_formed(const phalanx_command_decl* command, const phalanx_payload* pay
            (payload == nullptr || payload->data != nullptr || payload->size == 0);
 }
 
-// Whether a payload's data and format tag together hold at most `limit` bytes,
-// and the tag alone at most PHALANX_FORMAT_LIMIT, the tag counted without its
-// terminating '\0'. A null payload is empty. The size is compared before
-// anything is read, and the tag is read only up to the first byte past the
-// smaller of the two bounds, so an oversized payload is never read in full.
-bool within_limits(const phalanx_payload* payload, std::size_t limit) noexcept {
+// The length of a text that holds at most `room` bytes without its terminating
+// '\0', or nothing when it is longer. Read only up to the first byte past
+// `room`.
+std::optional<std::size_t> length_within(const char* text, std::size_t room) noexcept {
+    for (std::size_t at = 0; at <= room; ++at) {
+        if (text[at] == '\0') {
+            return at;
+        }
+    }
+    return std::nullopt;
+}
+
+// How much of `limit` a payload's data and format tag leave, or nothing when
+// they are over it or the tag is over PHALANX_FORMAT_LIMIT. A null payload is
+// empty. The size is compared before anything is read, and the tag is read only
+// up to the first byte past the smaller of the two bounds, so an oversized
+// payload is never read in full.
+std::optional<std::size_t> room_after(const phalanx_payload* payload, std::size_t limit) noexcept {
     if (payload == nullptr) {
-        return true;
+        return limit;
     }
     if (payload->size > limit) {
+        return std::nullopt;
+    }
+    const std::size_t room = limit - payload->size;
+    if (payload->format == nullptr) {
+        return room;
+    }
+    const auto length =
+        length_within(payload->format, std::min(room, std::size_t{PHALANX_FORMAT_LIMIT}));
+    return length ? std::optional{room - *length} : std::nullopt;
+}
+
+// How much of `room` a metadata entry's name and value leave, or nothing when
+// they are over it or the entry is not valid. The name's length is found before
+// its bytes are checked, so it is read only up to the first byte past `room`,
+// and the value is not read at all.
+std::optional<std::size_t> room_after(const phalanx_metadata_entry& entry,
+                                      std::size_t room) noexcept {
+    if (entry.name == nullptr || (entry.data == nullptr && entry.size != 0)) {
+        return std::nullopt;
+    }
+    const auto length = length_within(entry.name, room);
+    if (!length || !valid_name(entry.name) || entry.size > room - *length) {
+        return std::nullopt;
+    }
+    return room - *length - entry.size;
+}
+
+// Whether a command's metadata entries are few enough, each valid, no two of
+// one name, and together within `room` bytes. The count is compared before any
+// entry is read.
+bool valid_entries(const phalanx_command_decl& command, std::size_t room) noexcept {
+    if (command.entry_count > PHALANX_ENTRY_COUNT_LIMIT ||
+        (command.entries == nullptr && command.entry_count != 0)) {
         return false;
     }
-    if (payload->format == nullptr) {
-        return true;
-    }
-    const std::size_t room = std::min(limit - payload->size, std::size_t{PHALANX_FORMAT_LIMIT});
-    for (std::size_t at = 0; payload->format[at] != '\0'; ++at) {
-        if (at == room) {
+    const std::span entries{command.entries, command.entry_count};
+    for (std::size_t index = 0; index < entries.size(); ++index) {
+        const auto& entry = entries[index];
+        const auto left = room_after(entry, room);
+        const auto same = [&entry](const auto& earlier) {
+            return same_name(earlier.name, entry.name);
+        };
+        if (!left || std::ranges::any_of(entries.first(index), same)) {
             return false;
         }
+        room = *left;
     }
     return true;
 }
@@ -375,7 +449,7 @@ class instance::state {
             : owner{instance}, surface{this, &register_observer, &submit}, provider{info.provider},
               name{info.name}, submitter{info.provider} {
             submitter.append(1, ':').append(name);
-            std::ranges::transform(submitter, submitter.begin(), lowercase);
+            std::ranges::transform(submitter, submitter.begin(), detail::lowercase);
         }
 
         state* owner;
@@ -395,7 +469,8 @@ class instance::state {
     void add_observer(module_record& module, const phalanx_observer_decl& declared,
                       phalanx_stage stage);
     name_id intern(const module_record& module, const char* name);
-    phalanx_submit_result enqueue(const module_record& submitting, const char* path,
+    phalanx_submit_result enqueue(const module_record& submitting,
+                                  const phalanx_command_decl& command,
                                   const phalanx_payload* payload);
     std::unique_ptr<queued_command> next();
     void match(const std::string& path, phalanx_stage stage, std::vector<observer_call>& calls);
@@ -527,7 +602,8 @@ name_id instance::state::intern(const module_record& module, const char* name) {
 
 // Noexcept because it is called from C: a submission the framework cannot
 // allocate is refused instead of unwinding into the module. A payload over a
-// limit is refused before the lock is taken or anything is copied.
+// limit, or an entry that is not valid, is refused before the lock is taken or
+// anything is copied.
 phalanx_submit_result instance::state::submit(void* module, const phalanx_command_decl* command,
                                               const phalanx_payload* payload) noexcept {
     if (module == nullptr || !well_formed(command, payload)) {
@@ -535,11 +611,12 @@ phalanx_submit_result instance::state::submit(void* module, const phalanx_comman
     }
     const auto& submitting = *static_cast<module_record*>(module);
     auto& owner = *submitting.owner;
-    if (!within_limits(payload, owner.payload_limit_)) {
+    const auto room = room_after(payload, owner.payload_limit_);
+    if (!room || !valid_entries(*command, *room)) {
         return PHALANX_SUBMIT_REFUSED;
     }
     try {
-        return owner.enqueue(submitting, command->path, payload);
+        return owner.enqueue(submitting, *command, payload);
     } catch (const std::bad_alloc&) {
         return PHALANX_SUBMIT_REFUSED;
         // GCOVR_EXCL_START: needs a payload larger than a std::string can hold, which no buffer is
@@ -552,7 +629,8 @@ phalanx_submit_result instance::state::submit(void* module, const phalanx_comman
 // Copies the command, stamps it and queues it under the lock, so no two commands
 // get the same id. If any allocation fails, the queue is left as it was and the
 // exception reaches submit.
-phalanx_submit_result instance::state::enqueue(const module_record& submitting, const char* path,
+phalanx_submit_result instance::state::enqueue(const module_record& submitting,
+                                               const phalanx_command_decl& command,
                                                const phalanx_payload* payload) {
     {
         const std::scoped_lock lock{mutex_};
@@ -560,7 +638,7 @@ phalanx_submit_result instance::state::enqueue(const module_record& submitting, 
             return PHALANX_SUBMIT_REFUSED;
         }
         commands_.push_back(std::make_unique<queued_command>(next_id_, submitting.submitter.c_str(),
-                                                             path, payload));
+                                                             command, payload));
         ++next_id_;
     }
     ready_.notify_one();
@@ -632,7 +710,8 @@ bool instance::state::run_stage(const std::string& path, phalanx_stage stage,
 void instance::state::process(const queued_command& command) {
     const phalanx_payload payload{command.payload.data(), command.payload.size(),
                                   command.format.c_str()};
-    const phalanx_metadata metadata{command.id, command.submitter};
+    const phalanx_metadata metadata{command.id, command.submitter, command.entries.data(),
+                                    command.entries.size()};
     const phalanx_command_surface surface{&payload, &metadata};
     for (const auto stage : stage_order) {
         if (!run_stage(command.path, stage, surface)) {

@@ -96,7 +96,7 @@ void observe_target(const phalanx_module_surface& surface,
 }
 
 void submit(const phalanx_module_surface& surface, const char* path) {
-    const phalanx_command_decl command{path};
+    const phalanx_command_decl command{path, nullptr, 0};
     REQUIRE(surface.submit(surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
 }
 

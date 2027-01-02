@@ -79,25 +79,31 @@ class module_surface {
     /**
      * @brief Submits a command. Never waits for it to be processed.
      *
-     * The framework copies the path, payload and format before returning. It
-     * may wait briefly while another module's command is copied. When memory
+     * The framework copies the path, payload, format and entries before
+     * returning. It may wait briefly while another module's command is copied. When memory
      * runs out later, an accepted command may be cut short between stages; see
      * phalanx_module_surface::submit.
      * @param path The command's path, such as "/a". Refused if not valid; see
      * phalanx_command_decl::path. Also refused, never thrown, when the
      * framework runs out of memory.
      * @param payload The command's payload; empty by default. Refused if its
-     * bytes and the format's length together are over the instance's size
-     * limit; see phalanx_module_surface::submit. The size is checked before
-     * any byte is read.
+     * bytes, the format's length and the entries' names and values together are
+     * over the instance's size limit; see phalanx_module_surface::submit. The size is checked
+     * before any byte is read.
      * @param format The payload's format, such as "application/json", or null
      * or "" for none. Refused if longer than #PHALANX_FORMAT_LIMIT bytes, and
      * read at most one byte past whichever limit it reaches first.
+     * @param entries The metadata entries every observer of the command reads;
+     * none by default. Refused if there are more than
+     * #PHALANX_ENTRY_COUNT_LIMIT, or if one has a null or invalid name, a name
+     * given twice, whatever its case, or null data and a size; see
+     * phalanx_metadata_entry.
      * @return Whether the command was accepted.
      */
     [[nodiscard]] submit_result submit(const char* path, std::span<const std::byte> payload = {},
-                                       const char* format = nullptr) const {
-        const phalanx_command_decl command{path};
+                                       const char* format = nullptr,
+                                       std::span<const phalanx_metadata_entry> entries = {}) const {
+        const phalanx_command_decl command{path, entries.data(), entries.size()};
         const phalanx_payload carried{payload.data(), payload.size(), format};
         return static_cast<submit_result>(surface_->submit(surface_->module, &command, &carried));
     }

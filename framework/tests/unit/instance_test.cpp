@@ -89,18 +89,33 @@ struct recorder {
     }
 };
 
-// Keeps a copy of the payload, format, id and submitter each observer reads, in
-// the order they ran, since the view an observer gets lasts only for its call.
+// Keeps a copy of the payload, format and metadata each observer reads, in the
+// order they ran, since the view an observer gets lasts only for its call.
 struct reader {
+    struct entry {
+        std::string name{};
+        std::vector<std::byte> data{};
+        bool data_non_null = false;
+    };
     struct read {
         std::vector<std::byte> payload{};
         std::string format{};
         bool payload_non_null = false;
         std::uint64_t id = 0;
         std::string submitter{};
+        std::vector<entry> entries{};
     };
 
     std::vector<read> reads;
+
+    static std::vector<entry> entries_of(const phalanx_metadata& metadata) {
+        std::vector<entry> kept;
+        for (const auto& [name, data, size] : std::span{metadata.entries, metadata.entry_count}) {
+            const auto bytes = std::span{static_cast<const std::byte*>(data), size};
+            kept.push_back({name, {bytes.begin(), bytes.end()}, data != nullptr});
+        }
+        return kept;
+    }
 
     static void keep(const phalanx_command_surface* command, void* self) {
         const phalanx::command_surface surface{*command};
@@ -109,7 +124,8 @@ struct reader {
                                                      std::string{surface.format()},
                                                      command->payload->data != nullptr,
                                                      command->metadata->id,
-                                                     std::string{command->metadata->submitter}});
+                                                     std::string{command->metadata->submitter},
+                                                     entries_of(*command->metadata)});
     }
 
     phalanx_observer_decl on(const char* path, phalanx_stage stage = PHALANX_STAGE_HANDLE) {
@@ -1024,8 +1040,8 @@ TEST_CASE("refused commands leave the metadata of accepted ones right", "[instan
     reader observed;
     const auto& c_surface = connect_c(instance);
     require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
-    const phalanx_command_decl command{"/a"};
-    const phalanx_command_decl malformed{"/a/"};
+    const phalanx_command_decl command{"/a", nullptr, 0};
+    const phalanx_command_decl malformed{"/a/", nullptr, 0};
     const std::string bytes(301, 'x');
     const std::string long_tag(PHALANX_FORMAT_LIMIT + 1, 't');
     const phalanx_payload empty{nullptr, 0, nullptr};
@@ -1078,7 +1094,7 @@ TEST_CASE("a null payload at the C surface is an empty payload with no format", 
     reader observed;
     const auto& c_surface = connect_c(instance);
     require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
-    const phalanx_command_decl command{"/a"};
+    const phalanx_command_decl command{"/a", nullptr, 0};
 
     REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
     instance.stop();
@@ -1109,7 +1125,7 @@ TEST_CASE("a null format reads as no format", "[instance]") {
     reader observed;
     const auto& c_surface = connect_c(instance);
     require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
-    const phalanx_command_decl command{"/a"};
+    const phalanx_command_decl command{"/a", nullptr, 0};
     const phalanx_payload payload{"x", 1, nullptr};
 
     REQUIRE(c_surface.submit(c_surface.module, &command, &payload) == PHALANX_SUBMIT_ACCEPTED);
@@ -1137,7 +1153,7 @@ TEST_CASE("a command submitted with a null module handle is refused and never ru
     counter observed;
     const auto& c_surface = connect_c(instance);
     require_registered(phalanx::module_surface{c_surface}, observed.on("/"));
-    const phalanx_command_decl command{"/a"};
+    const phalanx_command_decl command{"/a", nullptr, 0};
 
     REQUIRE(c_surface.submit(nullptr, &command, nullptr) == PHALANX_SUBMIT_REFUSED);
     REQUIRE(c_surface.submit(nullptr, nullptr, nullptr) == PHALANX_SUBMIT_REFUSED);
@@ -1151,7 +1167,7 @@ TEST_CASE("a payload with null data and a size is refused", "[instance]") {
     counter observed;
     const auto& c_surface = connect_c(instance);
     require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
-    const phalanx_command_decl command{"/a"};
+    const phalanx_command_decl command{"/a", nullptr, 0};
     const phalanx_payload payload{nullptr, 4, "text/plain"};
 
     REQUIRE(c_surface.submit(c_surface.module, &command, &payload) == PHALANX_SUBMIT_REFUSED);
@@ -1178,7 +1194,7 @@ namespace {
 // never does, such as a size its buffer does not hold.
 phalanx_submit_result submit_c(const phalanx_module_surface& surface, const void* data,
                                std::size_t size, const char* format) {
-    const phalanx_command_decl command{"/a"};
+    const phalanx_command_decl command{"/a", nullptr, 0};
     const phalanx_payload payload{data, size, format};
     return surface.submit(surface.module, &command, &payload);
 }
@@ -1218,7 +1234,7 @@ TEST_CASE("a limit of 0 accepts only an empty payload with no format", "[instanc
     phalanx::instance instance{phalanx::instance_options{.payload_limit = 0}};
     reader observed;
     const auto& c_surface = connect_c(instance);
-    const phalanx_command_decl command{"/a"};
+    const phalanx_command_decl command{"/a", nullptr, 0};
     require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
 
     REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
@@ -1229,6 +1245,175 @@ TEST_CASE("a limit of 0 accepts only an empty payload with no format", "[instanc
     instance.stop();
 
     REQUIRE(observed.reads.size() == 3);
+}
+
+namespace {
+
+// Submits a command for /a with these entries through the C surface, and with no
+// payload unless a test gives one.
+phalanx_submit_result submit_entries(const phalanx_module_surface& surface,
+                                     std::span<const phalanx_metadata_entry> entries,
+                                     const phalanx_payload* payload = nullptr) {
+    const phalanx_command_decl command{"/a", entries.data(), entries.size()};
+    return surface.submit(surface.module, &command, payload);
+}
+
+phalanx_submit_result submit_entry(const phalanx_module_surface& surface,
+                                   const phalanx_metadata_entry& entry,
+                                   const phalanx_payload* payload = nullptr) {
+    return submit_entries(surface, std::span{&entry, 1}, payload);
+}
+
+} // namespace
+
+TEST_CASE("an entry whose name is not valid is refused", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+
+    for (const char* const name : {"", "a b", "acme:caller", "a/b", "caf\xc3\xa9", "a\x7f"}) {
+        CAPTURE(name);
+        CHECK(submit_entry(c_surface, {name, "x", 1}) == PHALANX_SUBMIT_REFUSED);
+    }
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
+}
+
+TEST_CASE("an entry name given twice, whatever its case, is refused", "[instance]") {
+    phalanx::instance instance;
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+    const phalanx_metadata_entry caller{"caller", "x", 1};
+    const phalanx_metadata_entry trace{"trace", "x", 1};
+
+    CHECK(submit_entries(c_surface, std::array{caller, trace, caller}) == PHALANX_SUBMIT_REFUSED);
+    CHECK(submit_entries(c_surface, std::array{caller, phalanx_metadata_entry{"CalleR", "y", 1}}) ==
+          PHALANX_SUBMIT_REFUSED);
+    CHECK(
+        submit_entries(c_surface, std::array{caller, phalanx_metadata_entry{"caller2", "y", 1}}) ==
+        PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.runs == 1);
+}
+
+TEST_CASE("a command carries at most PHALANX_ENTRY_COUNT_LIMIT entries", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+    std::vector<std::string> names;
+    for (int index = 0; index < 17; ++index) {
+        names.push_back("entry-" + std::to_string(index));
+    }
+    std::vector<phalanx_metadata_entry> entries;
+    for (const auto& name : names) {
+        entries.push_back({name.c_str(), nullptr, 0});
+    }
+
+    CHECK(submit_entries(c_surface, entries) == PHALANX_SUBMIT_REFUSED);
+    CHECK(submit_entries(c_surface, std::span{entries}.first(16)) == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 1);
+    REQUIRE(observed.reads[0].entries.size() == 16);
+}
+
+TEST_CASE("entry names and values count toward the payload limit", "[instance]") {
+    phalanx::instance instance{phalanx::instance_options{.payload_limit = 10}};
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+    const phalanx_payload payload{"ab", 2, "cd"};
+    const phalanx_metadata_entry first{"k", "v", 1};
+    const std::array exact{first, phalanx_metadata_entry{"abc", "12345", 5}};
+    const std::array value_over{first, phalanx_metadata_entry{"abc", "123456", 6}};
+    const std::array name_over{first, phalanx_metadata_entry{"abcdefghi", nullptr, 0}};
+
+    // With no payload, the entries may fill the whole limit.
+    CHECK(submit_entries(c_surface, exact) == PHALANX_SUBMIT_ACCEPTED);
+    CHECK(submit_entries(c_surface, value_over) == PHALANX_SUBMIT_REFUSED);
+    CHECK(submit_entries(c_surface, name_over) == PHALANX_SUBMIT_REFUSED);
+    // A payload and its format leave 6 bytes.
+    CHECK(submit_entry(c_surface, {"k", "12345", 5}, &payload) == PHALANX_SUBMIT_ACCEPTED);
+    CHECK(submit_entry(c_surface, {"k", "123456", 6}, &payload) == PHALANX_SUBMIT_REFUSED);
+    CHECK(submit_entry(c_surface, {"abcdef", nullptr, 0}, &payload) == PHALANX_SUBMIT_ACCEPTED);
+    CHECK(submit_entry(c_surface, {"abcdefg", nullptr, 0}, &payload) == PHALANX_SUBMIT_REFUSED);
+    instance.stop();
+
+    REQUIRE(observed.runs == 3);
+}
+
+TEST_CASE("a limit of 0 accepts no entry", "[instance]") {
+    phalanx::instance instance{phalanx::instance_options{.payload_limit = 0}};
+    const auto& c_surface = connect_c(instance);
+
+    REQUIRE(submit_entry(c_surface, {"k", nullptr, 0}) == PHALANX_SUBMIT_REFUSED);
+    REQUIRE(submit_entries(c_surface, {}) == PHALANX_SUBMIT_ACCEPTED);
+}
+
+TEST_CASE("null entries, names or data are refused unless they are empty", "[instance]") {
+    phalanx::instance instance;
+    reader observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+    const phalanx_command_decl no_entries{"/a", nullptr, 1};
+    const phalanx_metadata_entry unused{nullptr, nullptr, 1};
+    const phalanx_command_decl none_counted{"/a", &unused, 0};
+
+    CHECK(c_surface.submit(c_surface.module, &no_entries, nullptr) == PHALANX_SUBMIT_REFUSED);
+    CHECK(submit_entry(c_surface, {nullptr, "x", 1}) == PHALANX_SUBMIT_REFUSED);
+    CHECK(submit_entry(c_surface, {"caller", nullptr, 1}) == PHALANX_SUBMIT_REFUSED);
+    CHECK(c_surface.submit(c_surface.module, &none_counted, nullptr) == PHALANX_SUBMIT_ACCEPTED);
+    CHECK(submit_entry(c_surface, {"caller", nullptr, 0}) == PHALANX_SUBMIT_ACCEPTED);
+    instance.stop();
+
+    REQUIRE(observed.reads.size() == 2);
+    REQUIRE(observed.reads[0].entries.empty());
+    REQUIRE(observed.reads[1].entries.size() == 1);
+    REQUIRE(observed.reads[1].entries[0].data.empty());
+    REQUIRE(observed.reads[1].entries[0].data_non_null);
+}
+
+// The pointer is one past the only entry, so the sanitizer builds catch any
+// entry read before the count is checked.
+TEST_CASE("a count over the limit is refused before any entry is read", "[instance]") {
+    phalanx::instance instance;
+    const auto& c_surface = connect_c(instance);
+    const auto entry =
+        std::make_unique<phalanx_metadata_entry>(phalanx_metadata_entry{"caller", "x", 1});
+    const phalanx_command_decl command{"/a", entry.get() + 1,
+                                       std::numeric_limits<std::size_t>::max()};
+
+    REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_REFUSED);
+}
+
+// Like a format tag over the limit: each name lives on the heap with no
+// terminator, one byte longer than the room left for it, and each value claims
+// far more than its buffer, so the sanitizer builds catch any read too far.
+TEST_CASE("entries over the limit are read no further than one byte past it", "[instance]") {
+    constexpr std::size_t limit = 8;
+    phalanx::instance instance{phalanx::instance_options{.payload_limit = limit}};
+    counter observed;
+    const auto& c_surface = connect_c(instance);
+    require_registered(phalanx::module_surface{c_surface}, observed.on("/a"));
+    const auto name_alone = std::make_unique<char[]>(limit + 1);
+    std::fill_n(name_alone.get(), limit + 1, 'x');
+    const auto later_name = std::make_unique<char[]>(limit - 3 + 1);
+    std::fill_n(later_name.get(), limit - 3 + 1, 'x');
+
+    CHECK(submit_entry(c_surface, {name_alone.get(), "", 0}) == PHALANX_SUBMIT_REFUSED);
+    CHECK(submit_entries(c_surface, std::array{phalanx_metadata_entry{"k", "ab", 2},
+                                               phalanx_metadata_entry{later_name.get(), "", 0}}) ==
+          PHALANX_SUBMIT_REFUSED);
+    CHECK(submit_entry(c_surface, {"k", "x", std::numeric_limits<std::size_t>::max()}) ==
+          PHALANX_SUBMIT_REFUSED);
+    instance.stop();
+
+    REQUIRE(observed.runs == 0);
 }
 
 // A size far beyond its buffer is the caller's mistake, but the limit is
@@ -1462,7 +1647,7 @@ TEST_CASE("a command with a null path is refused", "[instance]") {
     counter observed;
     const auto& c_surface = connect_c(instance);
     require_registered(phalanx::module_surface{c_surface}, observed.on("/"));
-    const phalanx_command_decl command{nullptr};
+    const phalanx_command_decl command{nullptr, nullptr, 0};
 
     REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_REFUSED);
     instance.stop();

@@ -11,6 +11,7 @@
 #include <cstdint>
 #include <deque>
 #include <limits>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -122,6 +123,42 @@ struct auditing_module {
     void start(phalanx::module_surface surface, const char* path) {
         REQUIRE(surface.observe({path, PHALANX_STAGE_HANDLE, &audit, this, nullptr, nullptr,
                                  nullptr}) == phalanx::register_result::accepted);
+    }
+};
+
+// A module with an observer on one path in each stage, which keeps what it
+// reads of the metadata entries "caller" and "trace".
+struct entry_reading_module {
+    using value = std::optional<std::vector<std::byte>>;
+    struct read {
+        value caller;
+        value trace;
+    };
+    struct staged {
+        phalanx_stage stage;
+        std::vector<read> reads{};
+    };
+
+    std::array<staged, 4> stages{{{PHALANX_STAGE_GATE},
+                                  {PHALANX_STAGE_PREPARE},
+                                  {PHALANX_STAGE_HANDLE},
+                                  {PHALANX_STAGE_CONCLUDE}}};
+
+    static value copied(std::optional<std::span<const std::byte>> entry) {
+        return entry ? value{std::in_place, entry->begin(), entry->end()} : std::nullopt;
+    }
+
+    static void keep(const phalanx_command_surface* command, void* self) {
+        const phalanx::command_surface surface{*command};
+        static_cast<staged*>(self)->reads.push_back(
+            {copied(surface.metadata_entry("caller")), copied(surface.metadata_entry("trace"))});
+    }
+
+    void start(phalanx::module_surface surface, const char* path) {
+        for (auto& observer : stages) {
+            REQUIRE(surface.observe({path, observer.stage, &keep, &observer, nullptr, nullptr,
+                                     nullptr}) == phalanx::register_result::accepted);
+        }
     }
 };
 
@@ -361,6 +398,81 @@ SCENARIO("an observer reads a command's id and the module that submitted it") {
     }
 }
 
+SCENARIO("an observer in each stage reads the metadata entries the submitter set") {
+    GIVEN("an instance with a module that observes /a in every stage, and one that submits to it") {
+        phalanx::instance instance;
+        entry_reading_module observing;
+        observing.start(connect(instance, "observing"), "/a");
+        const auto gateway = connect(instance, "gateway");
+
+        WHEN("a command is submitted with two entries beside its payload") {
+            const std::string_view caller{"player-42"};
+            const std::array trace{std::byte{0x01}, std::byte{0x00}, std::byte{0xff}};
+            const std::array entries{phalanx_metadata_entry{"caller", caller.data(), caller.size()},
+                                     phalanx_metadata_entry{"trace", trace.data(), trace.size()}};
+            REQUIRE(gateway.submit("/a", std::as_bytes(std::span{caller}), "text/plain", entries) ==
+                    phalanx::submit_result::accepted);
+            instance.stop();
+
+            THEN("the observer in each stage reads both, byte for byte") {
+                const auto caller_bytes = std::as_bytes(std::span{caller});
+                for (const auto& observer : observing.stages) {
+                    CAPTURE(observer.stage);
+                    REQUIRE(observer.reads.size() == 1);
+                    REQUIRE(observer.reads[0].caller ==
+                            std::vector<std::byte>(caller_bytes.begin(), caller_bytes.end()));
+                    REQUIRE(observer.reads[0].trace ==
+                            std::vector<std::byte>(trace.begin(), trace.end()));
+                }
+            }
+        }
+    }
+}
+
+SCENARIO("a command whose metadata entries are malformed or too large is refused") {
+    GIVEN("an instance created with a payload limit of 32 bytes, with a module that observes /a") {
+        phalanx::instance instance{phalanx::instance_options{.payload_limit = 32}};
+        counting_module module;
+        const auto surface = connect(instance);
+        REQUIRE(module.start(surface, "/a") == phalanx::register_result::accepted);
+        const auto submit = [&](std::span<const phalanx_metadata_entry> entries) {
+            const auto result = surface.submit("/a", {}, nullptr, entries);
+            instance.stop();
+            return result;
+        };
+
+        WHEN("a command is submitted with an entry whose name has a space") {
+            const auto result = submit(std::array{phalanx_metadata_entry{"the caller", "x", 1}});
+
+            THEN("it is refused") { REQUIRE(result == phalanx::submit_result::refused); }
+            THEN("the observer never runs") { REQUIRE(module.runs == 0); }
+        }
+        WHEN("a command is submitted with two entries whose names differ only in case") {
+            const auto result = submit(std::array{phalanx_metadata_entry{"caller", "x", 1},
+                                                  phalanx_metadata_entry{"Caller", "y", 1}});
+
+            THEN("it is refused") { REQUIRE(result == phalanx::submit_result::refused); }
+            THEN("the observer never runs") { REQUIRE(module.runs == 0); }
+        }
+        WHEN("a command is submitted with an entry of 33 bytes, its name included") {
+            const std::string value(27, 'x');
+            const auto result =
+                submit(std::array{phalanx_metadata_entry{"caller", value.data(), value.size()}});
+
+            THEN("it is refused") { REQUIRE(result == phalanx::submit_result::refused); }
+            THEN("the observer never runs") { REQUIRE(module.runs == 0); }
+        }
+        WHEN("a command is submitted with an entry of 32 bytes, its name included") {
+            const std::string value(26, 'x');
+            const auto result =
+                submit(std::array{phalanx_metadata_entry{"caller", value.data(), value.size()}});
+
+            THEN("it is accepted") { REQUIRE(result == phalanx::submit_result::accepted); }
+            THEN("the observer runs") { REQUIRE(module.runs == 1); }
+        }
+    }
+}
+
 SCENARIO("a payload over the size limit is refused") {
     GIVEN("an instance created with a payload limit of 8 bytes, with a module whose Handle "
           "observer reads the command on /a") {
@@ -547,7 +659,7 @@ SCENARIO("a command submitted without its module handle is refused") {
         module.start(phalanx::module_surface{c_surface}, "/a");
 
         WHEN("the module submits a command for /a with a null module handle") {
-            const phalanx_command_decl command{"/a"};
+            const phalanx_command_decl command{"/a", nullptr, 0};
             const auto result = c_surface.submit(nullptr, &command, nullptr);
             instance.stop();
 

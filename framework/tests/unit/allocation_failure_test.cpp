@@ -51,7 +51,7 @@ TEST_CASE("a submission that fails to allocate is refused, and no exception esca
     const auto& c_surface = connect_c(instance);
     const auto declared = observed.on("/");
     REQUIRE(c_surface.register_observer(c_surface.module, &declared) == PHALANX_REGISTER_ACCEPTED);
-    const phalanx_command_decl command{long_path};
+    const phalanx_command_decl command{long_path, nullptr, 0};
     const std::string bytes(64, 'x');
     const phalanx_payload payload{bytes.data(), bytes.size(), long_path};
 
@@ -105,7 +105,7 @@ TEST_CASE("a registration that fails to allocate is refused and never runs", "[a
         return c_surface.register_observer(c_surface.module, &declared) ==
                PHALANX_REGISTER_ACCEPTED;
     });
-    const phalanx_command_decl command{long_path};
+    const phalanx_command_decl command{long_path, nullptr, 0};
     REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
     instance.stop();
 
@@ -131,7 +131,7 @@ TEST_CASE("a registration naming another module's observer that fails to allocat
         return c_surface.register_observer(c_surface.module, &declared) ==
                PHALANX_REGISTER_ACCEPTED;
     });
-    const phalanx_command_decl command{long_path};
+    const phalanx_command_decl command{long_path, nullptr, 0};
     REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
     instance.stop();
 
@@ -159,7 +159,7 @@ TEST_CASE("observers registered after a failed registration keep their declared 
         return c_surface.register_observer(c_surface.module, &declared_second) ==
                PHALANX_REGISTER_ACCEPTED;
     });
-    const phalanx_command_decl command{"/a"};
+    const phalanx_command_decl command{"/a", nullptr, 0};
     REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
     instance.stop();
 
@@ -207,7 +207,7 @@ TEST_CASE("a fresh instance works after an earlier one refused a failed allocati
     const auto& c_surface = connect_c(later);
     const auto declared = observed.on(long_path);
     REQUIRE(c_surface.register_observer(c_surface.module, &declared) == PHALANX_REGISTER_ACCEPTED);
-    const phalanx_command_decl command{long_path};
+    const phalanx_command_decl command{long_path, nullptr, 0};
 
     REQUIRE(c_surface.submit(c_surface.module, &command, nullptr) == PHALANX_SUBMIT_ACCEPTED);
     later.stop();
